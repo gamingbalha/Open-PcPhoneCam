@@ -284,6 +284,15 @@ class WebRtcSenderTransport implements SenderTransport {
   Future<void> applySettings(StreamSettings s) => _serial(() => _apply(s));
 
   Future<void> _apply(StreamSettings s) async {
+    // Capabilities are normally loaded by start(); applySettings may run
+    // before that, so load them lazily. State is untouched if loading fails.
+    final CameraCapabilities caps;
+    try {
+      caps = await ensureCapabilities(_caps, loadCapabilities);
+    } catch (e) {
+      throw StateError('capabilities_unavailable: $e');
+    }
+    _caps = caps;
     final reason = validateRequest(_caps, s);
     if (reason != null) throw ArgumentError(reason);
     final pc = _pc;

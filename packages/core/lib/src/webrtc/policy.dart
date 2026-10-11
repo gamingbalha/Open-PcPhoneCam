@@ -15,6 +15,11 @@ String? validateRequest(CameraCapabilities caps, StreamSettings requested) {
   return null;
 }
 
+/// Returns [current] when it already lists modes, otherwise loads them.
+Future<CameraCapabilities> ensureCapabilities(CameraCapabilities current,
+        Future<CameraCapabilities> Function() load) async =>
+    current.modes.isNotEmpty ? current : await load();
+
 /// Longest wait between reconnect attempts.
 const Duration maxReconnectDelay = Duration(seconds: 60);
 

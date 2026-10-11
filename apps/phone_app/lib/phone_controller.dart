@@ -36,7 +36,11 @@ class PhoneController extends ChangeNotifier {
     // retries and surfaces the error.
     unawaited(_capsSource.load().then((c) async {
       caps = c;
-      await _snapSettings();
+      try {
+        await _snapSettings();
+      } catch (_) {
+        // startStreaming retries the snap and reports the failure.
+      }
       _notify();
     }).catchError((Object _) {}));
   }
@@ -77,38 +81,35 @@ class PhoneController extends ChangeNotifier {
   }
 
   /// If the current settings are not supported by [caps], moves them to the
-  /// closest supported mode. Never throws; does nothing when caps are empty.
+  /// closest supported mode. Does nothing when caps are empty. Throws if the
+  /// transport refuses the snapped settings.
   Future<void> _snapSettings() async {
-    try {
-      final s = transport.settings;
-      if (caps.supports(s.camera, s.width, s.height, s.fps)) return;
-      var camera = s.camera;
-      if (caps.modesFor(camera).isEmpty) {
-        final other = [
-          for (final f in CameraFacing.values)
-            if (caps.modesFor(f).isNotEmpty) f,
-        ];
-        if (other.isEmpty) return;
-        camera = other.first;
-      }
-      final target = s.width * s.height;
-      final modes = caps.modesFor(camera);
-      var best = modes.first;
-      for (final m in modes) {
-        if ((m.width * m.height - target).abs() <
-            (best.width * best.height - target).abs()) {
-          best = m;
-        }
-      }
-      final fps = s.fps < best.maxFps ? s.fps : best.maxFps;
-      await transport.applySettings(s.copyWith(
-          camera: camera,
-          width: best.width,
-          height: best.height,
-          fps: fps < 1 ? 1 : fps));
-    } catch (_) {
-      // best-effort
+    final s = transport.settings;
+    if (caps.supports(s.camera, s.width, s.height, s.fps)) return;
+    var camera = s.camera;
+    if (caps.modesFor(camera).isEmpty) {
+      final other = [
+        for (final f in CameraFacing.values)
+          if (caps.modesFor(f).isNotEmpty) f,
+      ];
+      if (other.isEmpty) return;
+      camera = other.first;
     }
+    final target = s.width * s.height;
+    final modes = caps.modesFor(camera);
+    var best = modes.first;
+    for (final m in modes) {
+      if ((m.width * m.height - target).abs() <
+          (best.width * best.height - target).abs()) {
+        best = m;
+      }
+    }
+    final fps = s.fps < best.maxFps ? s.fps : best.maxFps;
+    await transport.applySettings(s.copyWith(
+        camera: camera,
+        width: best.width,
+        height: best.height,
+        fps: fps < 1 ? 1 : fps));
   }
 
   /// Start or stop depending on the current state; errors land in
@@ -138,7 +139,12 @@ class PhoneController extends ChangeNotifier {
         return;
       }
       caps = await _capsSource.load();
-      await _snapSettings();
+      try {
+        await _snapSettings();
+      } catch (e) {
+        lastError = 'Could not apply a supported camera mode: $e';
+        return;
+      }
       try {
         await _foreground?.start();
         final port = await transport.start();
@@ -202,7 +208,13 @@ class PhoneController extends ChangeNotifier {
   /// Returns true when applied, false when the settings were rejected.
   Future<bool> update(StreamSettings s) async {
     if (!caps.supports(s.camera, s.width, s.height, s.fps)) return false;
-    await transport.applySettings(s);
+    try {
+      await transport.applySettings(s);
+    } catch (e) {
+      lastError = 'Could not apply settings: $e';
+      _notify();
+      return false;
+    }
     _notify();
     return true;
   }

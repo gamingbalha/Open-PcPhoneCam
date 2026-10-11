@@ -7,7 +7,12 @@ import 'package:phone_app/camera_capabilities_source.dart';
 import 'package:phone_app/foreground.dart';
 import 'package:phone_app/phone_controller.dart';
 
+/// Mirrors the real WebRtcSenderTransport contract: capabilities are loaded
+/// lazily and applySettings throws ArgumentError('unsupported_mode').
 class _FakeSender implements SenderTransport {
+  Future<CameraCapabilities> Function() load = _FakeCaps().load;
+  CameraCapabilities _caps = CameraCapabilities({});
+  bool failApply = false;
   int startCalls = 0;
   int stopCalls = 0;
   Completer<void>? startGate;
@@ -39,6 +44,10 @@ class _FakeSender implements SenderTransport {
   }
   @override
   Future<void> applySettings(StreamSettings s) async {
+    if (failApply) throw StateError('boom');
+    _caps = await ensureCapabilities(_caps, load);
+    final reason = validateRequest(_caps, s);
+    if (reason != null) throw ArgumentError(reason);
     _settings = s;
     _c.add(s);
   }
@@ -94,9 +103,11 @@ PhoneController _make({
   ForegroundController? fg,
   CameraCapabilitiesSource? caps,
   Future<bool> Function()? perms,
-}) =>
-    PhoneController(
-      transport: t ?? _FakeSender(),
+}) {
+  final transport = t ?? _FakeSender();
+  if (transport is _FakeSender && caps != null) transport.load = caps.load;
+  return PhoneController(
+      transport: transport,
       pin: PinService(),
       trusted: TrustedStore(MemoryKeyValueStore()),
       capabilities: caps ?? _FakeCaps(),
@@ -106,6 +117,7 @@ PhoneController _make({
       foreground: fg,
       ensurePermissions: perms,
     );
+}
 
 void main() {
   test('startStreaming starts transport and advertises its port', () async {
@@ -310,6 +322,48 @@ void main() {
     expect(c.lastError, 'Camera permission is required');
     expect(t.startCalls, 0);
     expect(fg.starts, 0);
+    expect(c.busy, isFalse);
+  });
+
+  test('snap before start uses a validating transport and succeeds',
+      () async {
+    final t = _FakeSender();
+    _make(t: t, caps: _FixedCaps(only4k()));
+    await Future<void>.delayed(Duration.zero);
+    expect(t.settings.width, 3840); // a non-supported snap would have thrown
+    expect(t.started, isFalse);
+  });
+
+  test('update before first start applies supported, rejects unsupported',
+      () async {
+    final t = _FakeSender();
+    final c = _make(t: t);
+    await Future<void>.delayed(Duration.zero);
+    expect(await c.update(t.settings.copyWith(fps: 60)), isTrue);
+    expect(t.settings.fps, 60);
+    expect(
+        await c.update(t.settings.copyWith(width: 7680, height: 4320)), isFalse);
+    expect(t.settings.width, 1920);
+  });
+
+  test('update returns false and sets lastError when apply throws', () async {
+    final t = _FakeSender();
+    final c = _make(t: t);
+    await Future<void>.delayed(Duration.zero);
+    t.failApply = true;
+    expect(await c.update(t.settings.copyWith(audioEnabled: false)), isFalse);
+    expect(c.lastError, contains('Could not apply settings'));
+  });
+
+  test('failed snap does not start the stream with unsupported settings',
+      () async {
+    final t = _FakeSender()..failApply = true;
+    final c = _make(t: t, caps: _FixedCaps(only4k()));
+    await Future<void>.delayed(Duration.zero);
+    await c.startStreaming();
+    expect(c.streaming, isFalse);
+    expect(t.startCalls, 0);
+    expect(c.lastError, startsWith('Could not apply a supported camera mode'));
     expect(c.busy, isFalse);
   });
 }
