@@ -132,4 +132,25 @@ void main() {
     // 45 is not an option (15,24,30,60); tie between 30 and 60 goes lower.
     expect(changed!.fps, 30);
   });
+
+  testWidgets('audio switch is disabled with a caption when mic is denied',
+      (tester) async {
+    StreamSettings? changed;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SettingsPanel(
+          settings: StreamSettings.defaults
+              .copyWith(width: 1920, height: 1080, fps: 30),
+          caps: caps,
+          audioAvailable: false,
+          onChanged: (s) => changed = s,
+        ),
+      ),
+    ));
+    expect(find.byKey(const Key('audio-caption')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('audio')));
+    expect(changed, isNull);
+    expect(tester.widget<SwitchListTile>(find.byKey(const Key('audio'))).value,
+        isFalse);
+  });
 }

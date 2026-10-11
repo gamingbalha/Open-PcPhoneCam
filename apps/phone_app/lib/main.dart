@@ -45,8 +45,8 @@ Future<void> main() async {
     foreground: AndroidForegroundController(),
     ensurePermissions: () async {
       final cam = await Permission.camera.request();
-      await Permission.microphone.request();
-      return cam.isGranted;
+      final mic = await Permission.microphone.request();
+      return PermissionResult(camera: cam.isGranted, microphone: mic.isGranted);
     },
   );
   runApp(MaterialApp(

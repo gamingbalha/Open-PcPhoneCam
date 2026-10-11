@@ -25,7 +25,12 @@ class SettingsPanel extends StatelessWidget {
     required this.settings,
     required this.caps,
     required this.onChanged,
+    this.audioAvailable = true,
   });
+
+  /// False when the microphone permission is denied: the audio switch is
+  /// disabled and a caption explains why.
+  final bool audioAvailable;
 
   final StreamSettings settings;
   final CameraCapabilities caps;
@@ -123,8 +128,16 @@ class SettingsPanel extends StatelessWidget {
         SwitchListTile(
           key: const Key('audio'),
           title: const Text('Send audio'),
-          value: settings.audioEnabled,
-          onChanged: (v) => onChanged(settings.copyWith(audioEnabled: v)),
+          subtitle: audioAvailable
+              ? null
+              : const Text(
+                  'Microphone permission denied — allow it in Android '
+                  'settings to send audio.',
+                  key: Key('audio-caption')),
+          value: audioAvailable && settings.audioEnabled,
+          onChanged: audioAvailable
+              ? (v) => onChanged(settings.copyWith(audioEnabled: v))
+              : null,
         ),
       ],
     );

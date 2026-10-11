@@ -8,6 +8,13 @@ import 'advertiser.dart';
 import 'camera_capabilities_source.dart';
 import 'foreground.dart';
 
+/// Outcome of the runtime permission request.
+class PermissionResult {
+  const PermissionResult({required this.camera, required this.microphone});
+  final bool camera;
+  final bool microphone;
+}
+
 class PhoneController extends ChangeNotifier {
   PhoneController({
     required this.transport,
@@ -34,6 +41,12 @@ class PhoneController extends ChangeNotifier {
     }));
     _subs.add(transport.settingsChanges.listen((_) => _notify()));
     _subs.add(_pin.changes.listen((_) => _notify()));
+    _subs.add(transport.sessionErrors.listen((reason) {
+      if (reason == cameraUnavailableReason) {
+        lastError = 'Camera unavailable — is another app using it?';
+        _notify();
+      }
+    }));
     // Load capabilities up front so the settings panel is available before
     // streaming. A failing query must not crash startup; startStreaming
     // retries and surfaces the error.
@@ -52,9 +65,9 @@ class PhoneController extends ChangeNotifier {
   final String deviceId;
   final String deviceName;
 
-  /// Returns false when required permissions (camera) were denied. Null skips
-  /// the check (tests).
-  final Future<bool> Function()? ensurePermissions;
+  /// Requests runtime permissions. A denied camera blocks streaming; a denied
+  /// microphone only disables audio. Null skips the check (tests).
+  final Future<PermissionResult> Function()? ensurePermissions;
   final Future<List<String>> Function() _addressLookup;
   final PinService _pin;
   final TrustedStore _trusted;
@@ -75,6 +88,12 @@ class PhoneController extends ChangeNotifier {
 
   /// Message for the last failed start/stop; cleared on a new attempt.
   String? lastError;
+
+  /// Non-blocking information (e.g. streaming without audio).
+  String? notice;
+
+  /// False when the microphone permission was denied: audio is forced off.
+  bool microphoneAllowed = true;
 
   bool _busy = false;
   bool _disposed = false;
@@ -141,13 +160,18 @@ class PhoneController extends ChangeNotifier {
     if (_busy || streaming) return;
     _busy = true;
     lastError = null;
+    notice = null;
     _notify();
     try {
       final check = ensurePermissions;
-      if (check != null && !await check()) {
+      final perms = check == null
+          ? const PermissionResult(camera: true, microphone: true)
+          : await check();
+      if (!perms.camera) {
         lastError = 'Camera permission is required';
         return;
       }
+      microphoneAllowed = perms.microphone;
       caps = await _capsSource.load();
       try {
         await _snapSettings();
@@ -155,8 +179,20 @@ class PhoneController extends ChangeNotifier {
         lastError = 'Could not apply a supported camera mode: $e';
         return;
       }
+      if (!perms.microphone) {
+        notice = 'Microphone permission denied — streaming without audio';
+        final s = transport.settings;
+        if (s.audioEnabled) {
+          try {
+            await transport.applySettings(s.copyWith(audioEnabled: false));
+          } catch (e) {
+            lastError = 'Could not turn audio off: $e';
+            return;
+          }
+        }
+      }
       try {
-        await _foreground?.start();
+        await _foreground?.start(microphone: perms.microphone);
         final p = await transport.start();
         port = p;
         await _advertiser.register(
@@ -240,6 +276,9 @@ class PhoneController extends ChangeNotifier {
   /// Returns true when applied, false when the settings were rejected.
   Future<bool> update(StreamSettings s) async {
     if (!caps.supports(s.camera, s.width, s.height, s.fps)) return false;
+    if (!microphoneAllowed && s.audioEnabled) {
+      s = s.copyWith(audioEnabled: false);
+    }
     try {
       await transport.applySettings(s);
     } catch (e) {
@@ -253,6 +292,10 @@ class PhoneController extends ChangeNotifier {
 
   Future<void> revoke(String id) async {
     await _trusted.remove(id);
+    try {
+      // A revoked PC must not keep streaming.
+      await transport.endSessionFor(id);
+    } catch (_) {}
     _notify();
   }
 

@@ -1,9 +1,20 @@
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 abstract interface class ForegroundController {
-  Future<void> start();
+  /// Starts the foreground service. The microphone service type is only
+  /// requested when [microphone] is true (RECORD_AUDIO granted): on Android 14+
+  /// declaring it without the permission makes startForeground throw.
+  Future<void> start({required bool microphone});
   Future<void> stop();
 }
+
+/// Camera is always declared; microphone only when permitted.
+List<ForegroundServiceTypes> foregroundServiceTypes(
+        {required bool microphone}) =>
+    [
+      ForegroundServiceTypes.camera,
+      if (microphone) ForegroundServiceTypes.microphone,
+    ];
 
 class AndroidForegroundController implements ForegroundController {
   static void init() {
@@ -23,14 +34,11 @@ class AndroidForegroundController implements ForegroundController {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start({required bool microphone}) async {
     final result = await FlutterForegroundTask.startService(
       notificationTitle: 'PCPhoneCam',
       notificationText: 'Streaming camera to your PC',
-      serviceTypes: [
-        ForegroundServiceTypes.camera,
-        ForegroundServiceTypes.microphone,
-      ],
+      serviceTypes: foregroundServiceTypes(microphone: microphone),
     );
     if (result is ServiceRequestFailure) {
       throw StateError('Foreground service failed to start: ${result.error}');

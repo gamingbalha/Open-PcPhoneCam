@@ -20,6 +20,19 @@ class _FakeSender implements SenderTransport {
   final _s = StreamController<TransportState>.broadcast();
   final _c = StreamController<StreamSettings>.broadcast();
   bool started = false;
+  final endedSessions = <String>[];
+  final _errors = StreamController<String>.broadcast();
+  void emitSessionError(String r) {
+    lastSessionError = r;
+    _errors.add(r);
+  }
+  @override
+  String? lastSessionError;
+  @override
+  Stream<String> get sessionErrors => _errors.stream;
+  @override
+  Future<void> endSessionFor(String credentialId) async =>
+      endedSessions.add(credentialId);
   StreamSettings _settings = StreamSettings.defaults;
   @override
   Stream<TransportState> get state => _s.stream;
@@ -84,8 +97,12 @@ class _FakeAdvertiser implements Advertiser {
 class _FakeForeground implements ForegroundController {
   int starts = 0;
   int stops = 0;
+  final micFlags = <bool>[];
   @override
-  Future<void> start() async => starts++;
+  Future<void> start({required bool microphone}) async {
+    starts++;
+    micFlags.add(microphone);
+  }
   @override
   Future<void> stop() async => stops++;
 }
@@ -102,7 +119,7 @@ PhoneController _make({
   Advertiser? adv,
   ForegroundController? fg,
   CameraCapabilitiesSource? caps,
-  Future<bool> Function()? perms,
+  Future<PermissionResult> Function()? perms,
   Future<List<String>> Function()? addresses,
 }) {
   final transport = t ?? _FakeSender();
@@ -337,7 +354,8 @@ void main() {
       () async {
     final t = _FakeSender();
     final fg = _FakeForeground();
-    final c = _make(t: t, fg: fg, perms: () async => false);
+    final c = _make(t: t, fg: fg, perms: () async =>
+        const PermissionResult(camera: false, microphone: true));
     await c.startStreaming();
     expect(c.streaming, isFalse);
     expect(c.lastError, 'Camera permission is required');
@@ -386,5 +404,87 @@ void main() {
     expect(t.startCalls, 0);
     expect(c.lastError, startsWith('Could not apply a supported camera mode'));
     expect(c.busy, isFalse);
+  });
+
+  test('microphone denied: streams with audio off, notice, service without mic',
+      () async {
+    final t = _FakeSender();
+    final fg = _FakeForeground();
+    final c = _make(
+        t: t,
+        fg: fg,
+        perms: () async =>
+            const PermissionResult(camera: true, microphone: false));
+    expect(t.settings.audioEnabled, isTrue);
+    await c.startStreaming();
+    expect(c.streaming, isTrue);
+    expect(t.settings.audioEnabled, isFalse);
+    expect(c.notice, contains('Microphone permission denied'));
+    expect(c.lastError, isNull);
+    expect(c.microphoneAllowed, isFalse);
+    expect(fg.micFlags, [false]);
+    // The user cannot switch audio back on while the permission is missing.
+    await c.update(t.settings.copyWith(audioEnabled: true));
+    expect(t.settings.audioEnabled, isFalse);
+  });
+
+  test('both permissions granted: unchanged, no notice, mic service type',
+      () async {
+    final t = _FakeSender();
+    final fg = _FakeForeground();
+    final c = _make(
+        t: t,
+        fg: fg,
+        perms: () async =>
+            const PermissionResult(camera: true, microphone: true));
+    await c.startStreaming();
+    expect(c.streaming, isTrue);
+    expect(t.settings.audioEnabled, isTrue);
+    expect(c.notice, isNull);
+    expect(c.microphoneAllowed, isTrue);
+    expect(fg.micFlags, [true]);
+  });
+
+  test('camera denied is blocking even if the microphone is granted',
+      () async {
+    final c = _make(
+        perms: () async =>
+            const PermissionResult(camera: false, microphone: false));
+    await c.startStreaming();
+    expect(c.streaming, isFalse);
+    expect(c.lastError, 'Camera permission is required');
+    expect(c.notice, isNull);
+  });
+
+  test('foreground service types: camera always, microphone only if granted',
+      () {
+    expect(foregroundServiceTypes(microphone: true).length, 2);
+    expect(foregroundServiceTypes(microphone: false).length, 1);
+  });
+
+  test('camera_unavailable session error becomes lastError', () async {
+    final t = _FakeSender();
+    final c = _make(t: t);
+    t.emitSessionError('camera_unavailable');
+    await Future<void>.delayed(Duration.zero);
+    expect(c.lastError, 'Camera unavailable — is another app using it?');
+  });
+
+  test('revoking a trusted PC ends its live session', () async {
+    final store = TrustedStore(MemoryKeyValueStore());
+    final g = await store.add('PC 1');
+    final t = _FakeSender();
+    final c = PhoneController(
+      transport: t,
+      pin: PinService(),
+      trusted: store,
+      capabilities: _FakeCaps(),
+      advertiser: _FakeAdvertiser(),
+      deviceId: 'd',
+      deviceName: 'n',
+    );
+    await c.revoke(g.id);
+    expect(t.endedSessions, [g.id]);
+    expect(c.trustedPcs, isEmpty);
   });
 }

@@ -76,12 +76,22 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ],
+              if (c.notice != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(c.notice!, key: const Key('notice')),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               if (c.caps.modes.isNotEmpty)
                 SettingsPanel(
                   settings: c.settings,
                   caps: c.caps,
                   onChanged: c.update,
+                  audioAvailable: c.microphoneAllowed,
                 ),
               const SizedBox(height: 16),
               Text('Trusted PCs', style: Theme.of(context).textTheme.titleMedium),
