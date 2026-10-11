@@ -43,6 +43,11 @@ Future<void> main() async {
     deviceId: deviceId,
     deviceName: 'PCPhoneCam ${deviceId.substring(0, 4)}',
     foreground: AndroidForegroundController(),
+    ensurePermissions: () async {
+      final cam = await Permission.camera.request();
+      await Permission.microphone.request();
+      return cam.isGranted;
+    },
   );
   runApp(MaterialApp(
     title: 'PCPhoneCam',

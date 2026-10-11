@@ -118,4 +118,18 @@ void main() {
     ));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('clamped fps snaps to the nearest listed option', (tester) async {
+    StreamSettings? changed;
+    await tester.pumpWidget(host(
+        StreamSettings.defaults.copyWith(
+            width: 1920, height: 1080, fps: 45, camera: CameraFacing.back),
+        (s) => changed = s));
+    await tester.tap(find.byKey(const Key('resolution')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3840×2160').last);
+    await tester.pumpAndSettle();
+    // 45 is not an option (15,24,30,60); tie between 30 and 60 goes lower.
+    expect(changed!.fps, 30);
+  });
 }

@@ -1,7 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:pcphonecam_core/pcphonecam_core.dart';
 
 import 'phone_controller.dart';
 import 'settings_panel.dart';
+
+/// Human-readable connection status for the home screen.
+String connectionStatusText(TransportState s) => switch (s) {
+      TransportState.idle => 'Waiting for a PC',
+      TransportState.authenticating => 'Checking PIN…',
+      TransportState.connecting => 'Connecting…',
+      TransportState.connected => 'Streaming to PC',
+      TransportState.reconnecting => 'Reconnecting…',
+      TransportState.failed => 'Connection failed',
+      TransportState.closed => 'Disconnected',
+    };
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller});
@@ -30,15 +42,27 @@ class HomeScreen extends StatelessWidget {
                             .displayMedium
                             ?.copyWith(letterSpacing: 8)),
                     const SizedBox(height: 8),
-                    Text('Status: ${c.connection.name}'),
+                    Text('Status: ${connectionStatusText(c.connection)}',
+                        key: const Key('status')),
                   ]),
                 ),
               ),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: c.streaming ? c.stopStreaming : c.startStreaming,
+                key: const Key('toggle'),
+                onPressed: c.busy ? null : c.toggle,
                 child: Text(c.streaming ? 'Stop' : 'Start streaming'),
               ),
+              if (c.lastError != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(c.lastError!, key: const Key('error')),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               if (c.caps.modes.isNotEmpty)
                 SettingsPanel(

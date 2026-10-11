@@ -17,6 +17,7 @@ class PhoneController extends ChangeNotifier {
     required this.deviceId,
     required this.deviceName,
     ForegroundController? foreground,
+    this.ensurePermissions,
   })  : _pin = pin,
         _trusted = trusted,
         _capsSource = capabilities,
@@ -33,8 +34,9 @@ class PhoneController extends ChangeNotifier {
     // Load capabilities up front so the settings panel is available before
     // streaming. A failing query must not crash startup; startStreaming
     // retries and surfaces the error.
-    unawaited(_capsSource.load().then((c) {
+    unawaited(_capsSource.load().then((c) async {
       caps = c;
+      await _snapSettings();
       _notify();
     }).catchError((Object _) {}));
   }
@@ -42,6 +44,10 @@ class PhoneController extends ChangeNotifier {
   final SenderTransport transport;
   final String deviceId;
   final String deviceName;
+
+  /// Returns false when required permissions (camera) were denied. Null skips
+  /// the check (tests).
+  final Future<bool> Function()? ensurePermissions;
   final PinService _pin;
   final TrustedStore _trusted;
   final CameraCapabilitiesSource _capsSource;
@@ -53,8 +59,14 @@ class PhoneController extends ChangeNotifier {
   TransportState connection = TransportState.idle;
   CameraCapabilities caps = CameraCapabilities({});
 
+  /// Message for the last failed start/stop; cleared on a new attempt.
+  String? lastError;
+
   bool _busy = false;
   bool _disposed = false;
+
+  /// True while a start or stop is in flight.
+  bool get busy => _busy;
 
   String get pin => _pin.pin;
   StreamSettings get settings => transport.settings;
@@ -64,12 +76,69 @@ class PhoneController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// If the current settings are not supported by [caps], moves them to the
+  /// closest supported mode. Never throws; does nothing when caps are empty.
+  Future<void> _snapSettings() async {
+    try {
+      final s = transport.settings;
+      if (caps.supports(s.camera, s.width, s.height, s.fps)) return;
+      var camera = s.camera;
+      if (caps.modesFor(camera).isEmpty) {
+        final other = [
+          for (final f in CameraFacing.values)
+            if (caps.modesFor(f).isNotEmpty) f,
+        ];
+        if (other.isEmpty) return;
+        camera = other.first;
+      }
+      final target = s.width * s.height;
+      final modes = caps.modesFor(camera);
+      var best = modes.first;
+      for (final m in modes) {
+        if ((m.width * m.height - target).abs() <
+            (best.width * best.height - target).abs()) {
+          best = m;
+        }
+      }
+      final fps = s.fps < best.maxFps ? s.fps : best.maxFps;
+      await transport.applySettings(s.copyWith(
+          camera: camera,
+          width: best.width,
+          height: best.height,
+          fps: fps < 1 ? 1 : fps));
+    } catch (_) {
+      // best-effort
+    }
+  }
+
+  /// Start or stop depending on the current state; errors land in
+  /// [lastError] instead of propagating.
+  Future<void> toggle() async {
+    try {
+      if (streaming) {
+        await stopStreaming();
+      } else {
+        await startStreaming();
+      }
+    } catch (_) {
+      // reported through lastError
+    }
+  }
+
   /// No-op while another start/stop is in flight or already streaming.
   Future<void> startStreaming() async {
     if (_busy || streaming) return;
     _busy = true;
+    lastError = null;
+    _notify();
     try {
+      final check = ensurePermissions;
+      if (check != null && !await check()) {
+        lastError = 'Camera permission is required';
+        return;
+      }
       caps = await _capsSource.load();
+      await _snapSettings();
       try {
         await _foreground?.start();
         final port = await transport.start();
@@ -80,9 +149,12 @@ class PhoneController extends ChangeNotifier {
         rethrow;
       }
       streaming = true;
-      _notify();
+    } catch (e) {
+      lastError ??= 'Could not start streaming: $e';
+      rethrow;
     } finally {
       _busy = false;
+      _notify();
     }
   }
 
@@ -113,19 +185,26 @@ class PhoneController extends ChangeNotifier {
   Future<void> stopStreaming() async {
     if (_busy || !streaming) return;
     _busy = true;
+    lastError = null;
+    _notify();
     try {
       final error = await _teardown();
-      _notify();
-      if (error != null) throw error;
+      if (error != null) {
+        lastError = 'Could not stop cleanly: $error';
+        throw error;
+      }
     } finally {
       _busy = false;
+      _notify();
     }
   }
 
-  Future<void> update(StreamSettings s) async {
-    if (!caps.supports(s.camera, s.width, s.height, s.fps)) return;
+  /// Returns true when applied, false when the settings were rejected.
+  Future<bool> update(StreamSettings s) async {
+    if (!caps.supports(s.camera, s.width, s.height, s.fps)) return false;
     await transport.applySettings(s);
     _notify();
+    return true;
   }
 
   Future<void> revoke(String id) async {

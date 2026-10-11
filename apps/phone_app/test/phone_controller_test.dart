@@ -81,20 +81,30 @@ class _FakeForeground implements ForegroundController {
   Future<void> stop() async => stops++;
 }
 
+class _FixedCaps implements CameraCapabilitiesSource {
+  _FixedCaps(this.caps);
+  final CameraCapabilities caps;
+  @override
+  Future<CameraCapabilities> load() async => caps;
+}
+
 PhoneController _make({
   SenderTransport? t,
   Advertiser? adv,
   ForegroundController? fg,
+  CameraCapabilitiesSource? caps,
+  Future<bool> Function()? perms,
 }) =>
     PhoneController(
       transport: t ?? _FakeSender(),
       pin: PinService(),
       trusted: TrustedStore(MemoryKeyValueStore()),
-      capabilities: _FakeCaps(),
+      capabilities: caps ?? _FakeCaps(),
       advertiser: adv ?? _FakeAdvertiser(),
       deviceId: 'd',
       deviceName: 'n',
       foreground: fg,
+      ensurePermissions: perms,
     );
 
 void main() {
@@ -228,5 +238,78 @@ void main() {
     expect(c.streaming, isFalse);
     expect(adv.unregisterCalls, 1);
     expect(fg.stops, 1);
+  });
+
+  CameraCapabilities only4k() => CameraCapabilities({
+        CameraFacing.back: [const CameraMode(3840, 2160, 30)],
+      });
+
+  test('unsupported defaults snap to a supported mode after preload',
+      () async {
+    final t = _FakeSender();
+    final c = _make(t: t, caps: _FixedCaps(only4k()));
+    await Future<void>.delayed(Duration.zero);
+    expect(t.settings.width, 3840);
+    expect(t.settings.height, 2160);
+    expect(t.settings.fps, 30);
+    // A toggle after the snap is applied, not silently dropped.
+    final ok = await c.update(t.settings.copyWith(audioEnabled: false));
+    expect(ok, isTrue);
+    expect(t.settings.audioEnabled, isFalse);
+  });
+
+  test('snap switches camera when the selected one has no modes', () async {
+    final t = _FakeSender();
+    _make(
+        t: t,
+        caps: _FixedCaps(CameraCapabilities({
+          CameraFacing.front: [const CameraMode(1280, 720, 60)],
+        })));
+    await Future<void>.delayed(Duration.zero);
+    expect(t.settings.camera, CameraFacing.front);
+    expect(t.settings.width, 1280);
+    expect(t.settings.fps, 30);
+  });
+
+  test('empty caps leave settings untouched', () async {
+    final t = _FakeSender();
+    final before = t.settings;
+    final c = _make(t: t, caps: _FixedCaps(CameraCapabilities({})));
+    await Future<void>.delayed(Duration.zero);
+    expect(t.settings.width, before.width);
+    expect(t.settings.fps, before.fps);
+    expect(await c.update(before), isFalse);
+  });
+
+  test('startStreaming snaps unsupported settings too', () async {
+    final t = _FakeSender();
+    final c = _make(t: t, caps: _FixedCaps(only4k()));
+    await c.startStreaming();
+    expect(t.settings.width, 3840);
+  });
+
+  test('failed start sets lastError; success clears it', () async {
+    final adv = _FakeAdvertiser()..failRegister = true;
+    final c = _make(adv: adv);
+    await c.toggle(); // does not throw
+    expect(c.streaming, isFalse);
+    expect(c.lastError, contains('mdns failed'));
+    adv.failRegister = false;
+    await c.toggle();
+    expect(c.streaming, isTrue);
+    expect(c.lastError, isNull);
+  });
+
+  test('denied camera permission prevents start and sets the message',
+      () async {
+    final t = _FakeSender();
+    final fg = _FakeForeground();
+    final c = _make(t: t, fg: fg, perms: () async => false);
+    await c.startStreaming();
+    expect(c.streaming, isFalse);
+    expect(c.lastError, 'Camera permission is required');
+    expect(t.startCalls, 0);
+    expect(fg.starts, 0);
+    expect(c.busy, isFalse);
   });
 }

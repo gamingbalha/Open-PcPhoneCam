@@ -1,6 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
+List<int> _fpsOptionsFor(int maxFps) => <int>{
+      for (final f in const [15, 24, 30, 60, 90, 120])
+        if (f <= maxFps) f,
+      maxFps,
+    }.toList()
+      ..sort();
+
+/// Nearest option; ties go to the lower value.
+int _nearest(List<int> options, int fps) {
+  var best = options.first;
+  for (final o in options) {
+    if ((o - fps).abs() < (best - fps).abs()) best = o;
+  }
+  return best;
+}
+
 /// Shared by the phone UI. (The PC app has its own copy in `pc_app`; both are
 /// small enough that sharing them would cost more than it saves.)
 class SettingsPanel extends StatelessWidget {
@@ -21,12 +37,7 @@ class SettingsPanel extends StatelessWidget {
     final current = modes.where(
         (m) => m.width == settings.width && m.height == settings.height);
     final maxFps = current.isEmpty ? settings.fps : current.first.maxFps;
-    final fpsOptions = <int>{
-      for (final f in const [15, 24, 30, 60, 90, 120])
-        if (f <= maxFps) f,
-      maxFps,
-    }.toList()
-      ..sort();
+    final fpsOptions = _fpsOptionsFor(maxFps);
     final cameras = [
       for (final f in CameraFacing.values)
         if (caps.modesFor(f).isNotEmpty) f,
@@ -50,7 +61,8 @@ class SettingsPanel extends StatelessWidget {
               camera: f,
               width: first.width,
               height: first.height,
-              fps: settings.fps.clamp(1, first.maxFps),
+              fps: _nearest(_fpsOptionsFor(first.maxFps),
+                  settings.fps.clamp(1, first.maxFps)),
             ));
           },
         ),
@@ -72,7 +84,8 @@ class SettingsPanel extends StatelessWidget {
             onChanged(settings.copyWith(
               width: r.$1,
               height: r.$2,
-              fps: settings.fps.clamp(1, mode.maxFps),
+              fps: _nearest(_fpsOptionsFor(mode.maxFps),
+                  settings.fps.clamp(1, mode.maxFps)),
             ));
           },
         ),
