@@ -116,6 +116,15 @@ void main() {
     expect(c.error, contains('invalid response'));
   });
 
+  test('camera_unavailable failure is described and keeps remembered token',
+      () async {
+    await remembered.save('dev-1', 'tok', 'sec');
+    t.failWith('camera_unavailable');
+    await c.connectRemembered(phone);
+    expect(c.error, contains('could not open its camera'));
+    expect(c.isRemembered(phone), isTrue);
+  });
+
   test('busy failure is described', () async {
     t.failWith('busy');
     await c.connectWithPin(phone, '000000');

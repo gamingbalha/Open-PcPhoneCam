@@ -156,6 +156,8 @@ class PcController extends ChangeNotifier {
         'unreachable' => 'Phone not reachable. Check that both devices are on '
             'the same network and the app is streaming.',
         'protocol' => 'The phone sent an invalid response.',
+        'camera_unavailable' => 'The phone could not open its camera. Close '
+            'other apps that use the camera and try again.',
         _ => 'Could not connect.',
       };
 
