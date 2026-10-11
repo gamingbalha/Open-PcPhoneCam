@@ -15,6 +15,26 @@ void main() {
     expect(parseManualAddress(''), isNull);
   });
 
+  test('trims host, supports bracketed IPv6, strict port digits', () {
+    expect(parseManualAddress('  192.168.1.20 :4242 ')!.host, '192.168.1.20');
+    final v6 = parseManualAddress('[::1]:4242')!;
+    expect(v6.host, '::1');
+    expect(v6.port, 4242);
+    expect(parseManualAddress('192.168.1.20:0x50'), isNull);
+    expect(parseManualAddress('192.168.1.20:+80'), isNull);
+    expect(parseManualAddress('192.168.1.20: 80'), isNull);
+    expect(parseManualAddress('192.168.1.20:0'), isNull);
+    expect(parseManualAddress('[::1]'), isNull);
+    expect(parseManualAddress('::1:4242'), isNull);
+  });
+
+  test('instanceNameFromPtr keeps dots in the instance name', () {
+    expect(instanceNameFromPtr('Ben.s Phone._pcphonecam._tcp.local'),
+        'Ben.s Phone');
+    expect(instanceNameFromPtr('Pixel._pcphonecam._tcp.local'), 'Pixel');
+    expect(instanceNameFromPtr('weird.name'), 'weird');
+  });
+
   group('parseDeviceIdFromTxt', () {
     test('single id line', () {
       expect(parseDeviceIdFromTxt('id=abc'), 'abc');

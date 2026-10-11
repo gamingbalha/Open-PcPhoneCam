@@ -2,11 +2,24 @@ import 'dart:convert';
 
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
+import 'file_store.dart';
+
+/// Remembered phone credentials, persisted through a [KeyValueStore].
+///
+/// SECURITY: secrets are stored as plain JSON in the backing store. A later
+/// hardening task should move them to the OS credential store
+/// (flutter_secure_storage).
 class RememberedPhones {
   RememberedPhones(this._kv);
 
   static const _key = 'remembered_phones';
   final KeyValueStore _kv;
+  bool _lastSaveFailed = false;
+
+  /// True if the most recent [save] or [forget] could not be persisted
+  /// (in-memory state may still hold the value). The UI can use this to say
+  /// "couldn't save".
+  bool get lastSaveFailed => _lastSaveFailed;
 
   /// Loads the stored map; corrupt or wrongly shaped data is treated as empty.
   Map<String, Map<String, String>> _load() {
@@ -39,11 +52,21 @@ class RememberedPhones {
   Future<void> save(String deviceId, String id, String secret) {
     final all = _load();
     all[deviceId] = {'id': id, 'secret': secret};
-    return _kv.write(_key, jsonEncode(all));
+    return _persist(all);
   }
 
   Future<void> forget(String deviceId) {
     final all = _load()..remove(deviceId);
-    return _kv.write(_key, jsonEncode(all));
+    return _persist(all);
+  }
+
+  Future<void> _persist(Map<String, Map<String, String>> all) async {
+    try {
+      await _kv.write(_key, jsonEncode(all));
+      final Object kv = _kv;
+      _lastSaveFailed = kv is WriteErrorSource && kv.lastWriteError != null;
+    } catch (_) {
+      _lastSaveFailed = true;
+    }
   }
 }
