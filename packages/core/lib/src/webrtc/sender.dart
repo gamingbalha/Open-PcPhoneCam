@@ -36,6 +36,9 @@ class WebRtcSenderTransport implements SenderTransport {
   CameraCapabilities _caps = CameraCapabilities({});
 
   final _gate = BusyGate();
+  // Per session; completed by _teardown so the gate stays busy until the
+  // peer connection ends, not just until signaling finishes.
+  Completer<void>? _sessionEnded;
   bool _closed = false;
   RTCPeerConnection? _pc;
   MediaStream? _media; // video capture (camera)
@@ -96,6 +99,8 @@ class WebRtcSenderTransport implements SenderTransport {
   /// The gate wraps the whole session (PIN handshake included): a second
   /// client is refused without touching any session field.
   Future<void> _serve(MessageChannel ch) => _gate.run(ch, () async {
+        final ended = Completer<void>();
+        _sessionEnded = ended;
         _channel = ch;
         try {
           _set(TransportState.authenticating);
@@ -113,6 +118,12 @@ class WebRtcSenderTransport implements SenderTransport {
           await _negotiate(ch);
           if (!identical(_channel, ch)) throw StateError('stopped');
           _set(TransportState.connected);
+          // Signaling is done; free the socket but keep the gate busy until
+          // the media session ends (_teardown completes `ended`).
+          try {
+            await ch.close();
+          } catch (_) {}
+          await ended.future;
         } catch (_) {
           try {
             await _teardown();
@@ -121,6 +132,8 @@ class WebRtcSenderTransport implements SenderTransport {
           if (identical(_channel, ch)) _set(TransportState.idle);
         } finally {
           if (identical(_channel, ch)) _channel = null;
+          if (identical(_sessionEnded, ended)) _sessionEnded = null;
+          if (!ended.isCompleted) ended.complete();
           try {
             await ch.close();
           } catch (_) {}
@@ -390,6 +403,15 @@ class WebRtcSenderTransport implements SenderTransport {
   }
 
   Future<void> _teardown() async {
+    final ended = _sessionEnded;
+    try {
+      await _teardownResources();
+    } finally {
+      if (ended != null && !ended.isCompleted) ended.complete();
+    }
+  }
+
+  Future<void> _teardownResources() async {
     final pc = _pc;
     final media = _media;
     final audio = _audioMedia;
