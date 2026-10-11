@@ -9,6 +9,7 @@ import '../bitrate.dart';
 import '../crypto/srp.dart';
 import '../messages.dart';
 import '../models.dart';
+import '../signaling/busy_gate.dart';
 import '../signaling/channel.dart';
 import '../signaling/handshake.dart';
 import '../signaling/server.dart';
@@ -34,7 +35,7 @@ class WebRtcSenderTransport implements SenderTransport {
   StreamSettings _settings;
   CameraCapabilities _caps = CameraCapabilities({});
 
-  bool _busy = false;
+  final _gate = BusyGate();
   bool _closed = false;
   RTCPeerConnection? _pc;
   MediaStream? _media; // video capture (camera)
@@ -92,47 +93,39 @@ class WebRtcSenderTransport implements SenderTransport {
     await _settingsChanges.close();
   }
 
-  Future<void> _serve(MessageChannel ch) async {
-    if (_busy) {
-      try {
-        ch.send(const AuthFail('busy'));
-      } catch (_) {}
-      try {
-        await ch.close();
-      } catch (_) {}
-      return;
-    }
-    _busy = true;
-    _channel = ch;
-    try {
-      _set(TransportState.authenticating);
-      final auth = await runServerHandshake(
-        ch,
-        // Same verifier instance per credential until rotation.
-        lookup: (id) =>
-            id == pinCredentialId ? pin.verifier : trusted.lookup(id),
-        guard: pin,
-      );
-      _key = auth.sessionKey;
-      _credentialId = auth.credentialId;
-      if (!identical(_channel, ch)) throw StateError('stopped');
-      _set(TransportState.connecting);
-      await _negotiate(ch);
-      if (!identical(_channel, ch)) throw StateError('stopped');
-      _set(TransportState.connected);
-    } catch (_) {
-      try {
-        await _teardown();
-      } catch (_) {}
-      // A late failure must not overwrite `closed` after stop()/dispose().
-      if (identical(_channel, ch)) _set(TransportState.idle);
-    } finally {
-      if (identical(_channel, ch)) _channel = null;
-      try {
-        await ch.close();
-      } catch (_) {}
-    }
-  }
+  /// The gate wraps the whole session (PIN handshake included): a second
+  /// client is refused without touching any session field.
+  Future<void> _serve(MessageChannel ch) => _gate.run(ch, () async {
+        _channel = ch;
+        try {
+          _set(TransportState.authenticating);
+          final auth = await runServerHandshake(
+            ch,
+            // Same verifier instance per credential until rotation.
+            lookup: (id) =>
+                id == pinCredentialId ? pin.verifier : trusted.lookup(id),
+            guard: pin,
+          );
+          _key = auth.sessionKey;
+          _credentialId = auth.credentialId;
+          if (!identical(_channel, ch)) throw StateError('stopped');
+          _set(TransportState.connecting);
+          await _negotiate(ch);
+          if (!identical(_channel, ch)) throw StateError('stopped');
+          _set(TransportState.connected);
+        } catch (_) {
+          try {
+            await _teardown();
+          } catch (_) {}
+          // A late failure must not overwrite `closed` after stop()/dispose().
+          if (identical(_channel, ch)) _set(TransportState.idle);
+        } finally {
+          if (identical(_channel, ch)) _channel = null;
+          try {
+            await ch.close();
+          } catch (_) {}
+        }
+      });
 
   Future<void> _negotiate(MessageChannel ch) async {
     final key = _key!;
@@ -408,7 +401,6 @@ class WebRtcSenderTransport implements SenderTransport {
     _audioSender = null;
     _key = null;
     _credentialId = null;
-    _busy = false;
     _remember.reset();
     await _stopStream(media);
     await _stopStream(audio);
