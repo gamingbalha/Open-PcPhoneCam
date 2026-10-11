@@ -3,34 +3,108 @@ on:
   push:
     tags: ['v*']
 permissions:
-  contents: write
+  contents: read
 jobs:
-  android:
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
+          flutter-version: '3.47.7'
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Analyze and test core
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+        working-directory: packages/core
+      - name: Analyze and test phone app
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+        working-directory: apps/phone_app
+      - name: Analyze and test PC app
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+        working-directory: apps/pc_app
+
+  create-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create draft release (if it does not exist yet)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; reusing it."
+          else
+            extra=""
+            case "$GITHUB_REF_NAME" in *-*) extra="--prerelease" ;; esac
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"               --generate-notes --draft $extra
+          fi
+
+  android:
+    needs: [test, create-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Prepare release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            case "$GITHUB_REF_NAME" in
+              *-*) echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; this pre-release APK is signed with the debug key." ;;
+              *)
+                echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing. A final release (tag without '-') must be signed with the release keystore. See README, section Releasing."
+                exit 1
+                ;;
+            esac
+          fi
+      - run: flutter pub get
       - run: flutter build apk --release
         working-directory: apps/phone_app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - run: cp apps/phone_app/build/app/outputs/flutter-apk/app-release.apk pcphonecam-android.apk
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: pcphonecam-android.apk
+      - name: Upload asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" pcphonecam-android.apk --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
+    needs: [test, create-release]
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
+          flutter-version: '3.47.7'
           channel: stable
           cache: true
       - run: flutter pub get
@@ -38,26 +112,62 @@ jobs:
         working-directory: apps/pc_app
       - run: Compress-Archive -Path apps/pc_app/build/windows/x64/runner/Release/* -DestinationPath pcphonecam-windows.zip
         shell: pwsh
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: pcphonecam-windows.zip
+      - name: Upload asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" pcphonecam-windows.zip --clobber --repo "$GITHUB_REPOSITORY"
 
   linux:
+    needs: [test, create-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
+          flutter-version: '3.47.7'
           channel: stable
           cache: true
       - run: flutter pub get
       - run: flutter build linux --release
         working-directory: apps/pc_app
       - run: tar -czf pcphonecam-linux.tar.gz -C apps/pc_app/build/linux/x64/release/bundle .
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: pcphonecam-linux.tar.gz
+      - name: Upload asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" pcphonecam-linux.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish:
+    needs: [android, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Verify assets, add checksums, publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          assets="pcphonecam-android.apk pcphonecam-windows.zip pcphonecam-linux.tar.gz"
+          names=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for a in $assets; do
+            if ! printf '%s\n' "$names" | grep -qx "$a"; then
+              echo "::error::Release asset $a is missing"
+              exit 1
+            fi
+          done
+          mkdir dl
+          cd dl
+          for a in $assets; do
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$a"
+          done
+          sha256sum $assets > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -26,12 +26,14 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - Camera controls such as zoom, focus, flash and ISO.
 - A high-performance transport for very high resolutions / frame rates (4K120, 8K). Maximum quality depends on what Android's Camera2 exposes and what WebRTC delivers.
 - Secure storage of the "remember this PC" token (see Security notes).
+- Fullscreen toggle in the PC viewer.
+- An automatic "quality was reduced" hint when the phone lowers the stream quality.
 
 ## Install
 
 Download the files from the project's GitHub Releases page.
 
-**Android** (`pcphonecam-android.apk`): allow "install unknown apps" for your browser or file manager, then open the APK. The release APK is signed with Flutter's default debug key, so it installs fine but is not Play-Store-ready and is not signed by a trusted publisher.
+**Android** (`pcphonecam-android.apk`): allow "install unknown apps" for your browser or file manager, then open the APK. Releases published by the project are signed with the project's release key (see Releasing). A debug-signed build (for example one you built yourself without a keystore) and a release-signed build cannot update each other: Android refuses the update, so uninstall the old app first.
 
 **Windows** (`pcphonecam-windows.zip`): unzip, run `pc_app.exe`. The app is unsigned, so SmartScreen shows an "unknown publisher" warning; choose "More info" then "Run anyway". Windows Firewall may prompt on first start; allow access on private networks.
 
@@ -54,10 +56,17 @@ GTK 3 must be installed.
 ## Security notes
 
 - LAN only. The phone listens on all IPv4 interfaces while streaming, so only stream on networks you trust.
-- The PIN is short; the lockout protects it from guessing, but the lockout is global (shared across all clients), so a hostile device on the network can lock you out (the lockout lasts 60 seconds by default, and the PIN rotates when it triggers).
+- The PIN is short; the lockout protects it from guessing, but the lockout is global (shared across all clients), so a hostile device on the network can lock you out. The lockout lasts 60 seconds the first time and doubles with every further lockout until the next successful PIN login (120 s, 240 s, ... up to 1 hour); the PIN rotates each time it triggers.
 - The PIN is verified with SRP and is never transmitted. Media is encrypted with DTLS-SRTP.
 - The remembered-PC token is stored in a local file, not an OS keystore. On Linux the file has owner-only permissions; on Windows it relies on your user profile's default permissions.
 - The app has not had an independent security audit.
+
+### Known limitations
+
+- The lockout is global, so anyone on the LAN can deliberately trigger it and keep legitimate users out of the PIN login (denial of service). Trusted PCs that were remembered earlier are not affected.
+- The phone accepts one session at a time. A host on the LAN can occupy that single slot briefly (until its handshake fails or times out after about 15 s) and make other PCs see "busy".
+- The phone's stable device id is published in the mDNS TXT record, so it is visible to everyone on the LAN and can be used to recognise the phone across networks.
+- Unauthenticated sockets are capped (8 at once) and message size and compression are restricted, but the phone still answers any host on the LAN until you press Stop.
 
 ## Build from source
 
@@ -78,7 +87,32 @@ cd apps/pc_app && flutter run -d windows    # or: -d linux
 flutter test
 ```
 
-Release builds: `flutter build apk --release` (phone_app), `flutter build windows --release` or `flutter build linux --release` (pc_app). Pushing a `v*` tag runs `.github/workflows/release.yml` and attaches the builds to a GitHub Release.
+Release builds: `flutter build apk --release` (phone_app), `flutter build windows --release` or `flutter build linux --release` (pc_app). Pushing a `v*` tag runs `.github/workflows/release.yml` (see Releasing).
+
+## Releasing
+
+A release is created by pushing a tag that starts with `v` (for example `v1.0.0`). The workflow runs the tests, creates a draft GitHub Release, builds the Android APK, the Windows ZIP and the Linux tarball, uploads them together with `SHA256SUMS.txt`, and then publishes the release.
+
+The APK of a final release (a tag without `-`) must be signed with your own release key:
+
+1. Create a keystore once and keep it safe (losing it means users cannot update):
+
+   ```
+   keytool -genkeypair -v -keystore pcphonecam-release.jks -alias pcphonecam \
+     -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. Encode it as base64 (`base64 -w0 pcphonecam-release.jks` on Linux, `[Convert]::ToBase64String([IO.File]::ReadAllBytes("pcphonecam-release.jks"))` in PowerShell).
+3. In the GitHub repository under Settings > Secrets and variables > Actions add these secrets:
+   - `ANDROID_KEYSTORE_BASE64` (the base64 text)
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS` (`pcphonecam` in the example)
+   - `ANDROID_KEY_PASSWORD`
+4. Push the tag. A final release fails with a clear error if `ANDROID_KEYSTORE_BASE64` is missing; pre-releases (tags containing `-`, e.g. `v1.0.0-rc1`) fall back to the debug key with a warning.
+
+For local release builds create `apps/phone_app/android/key.properties` (git-ignored) with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, or set the environment variables `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them Gradle prints a warning and signs with the debug key.
+
+Unsigned or debug-signed builds cannot update each other, nor a release-signed build: Android will not install an update signed with a different key. Verify downloads against `SHA256SUMS.txt`.
 
 Layout: `packages/core` (protocol, signaling, auth, WebRTC session), `apps/phone_app`, `apps/pc_app`.
 
