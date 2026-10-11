@@ -41,6 +41,9 @@ class WebRtcReceiverTransport implements ReceiverTransport {
   bool _remember = false;
   bool _wantConnected = false;
 
+  /// True once a stream was established; only then do drops reconnect.
+  bool _established = false;
+
   /// Incremented by connect()/disconnect() so stale attempts abort quietly.
   int _generation = 0;
 
@@ -80,6 +83,7 @@ class WebRtcReceiverTransport implements ReceiverTransport {
     _secret = secret;
     _remember = remember;
     _wantConnected = true;
+    _established = false;
     _lastFailure = null;
     _backoff.reset();
     await _attempt(_generation);
@@ -124,11 +128,18 @@ class WebRtcReceiverTransport implements ReceiverTransport {
         'iceServers': <Map<String, Object?>>[],
       });
       final peer = pc;
+      if (_stale(gen)) {
+        await peer.close();
+        await ws.close();
+        return;
+      }
       _pc = peer;
       peer.onTrack = (e) {
+        if (!identical(_pc, peer)) return;
         if (e.streams.isNotEmpty) _renderer.srcObject = e.streams.first;
       };
       peer.onDataChannel = (dc) {
+        if (!identical(_pc, peer)) return;
         _control = dc;
         dc.onMessage = _onControl;
         dc.onDataChannelState = (s) {
@@ -144,6 +155,8 @@ class WebRtcReceiverTransport implements ReceiverTransport {
         if (!identical(_pc, peer)) return;
         if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           _backoff.reset();
+          _established = true;
+          _lastFailure = null;
           _set(TransportState.connected);
         } else if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
             s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
@@ -163,6 +176,13 @@ class WebRtcReceiverTransport implements ReceiverTransport {
       await _discardAttempt(ws, pc);
       if (_stale(gen)) return;
       _lastFailure = e.reason;
+      if (_established && isRetryableWhileReconnecting(e.reason)) {
+        // Raced the phone's busy flag / lockout: keep retrying.
+        await _onLost(gen,
+            delay: reconnectDelay(
+                e.reason, e.retryAfterSeconds, _backoff.next()));
+        return;
+      }
       _wantConnected = false; // never retry a rejected credential
       _set(TransportState.failed);
     } on _BadOfferException {
@@ -205,12 +225,19 @@ class WebRtcReceiverTransport implements ReceiverTransport {
     await done.future.timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
-  Future<void> _onLost(int gen) async {
+  Future<void> _onLost(int gen, {Duration? delay}) async {
     if (_stale(gen)) return;
     await _closePeer();
     if (_stale(gen)) return;
+    if (!_established) {
+      // The stream was never up: report instead of looping.
+      _lastFailure ??= 'unreachable';
+      _wantConnected = false;
+      _set(TransportState.failed);
+      return;
+    }
     _set(TransportState.reconnecting);
-    await Future<void>.delayed(_backoff.next());
+    await Future<void>.delayed(delay ?? _backoff.next());
     if (!_stale(gen)) await _attempt(gen);
   }
 
@@ -230,6 +257,10 @@ class WebRtcReceiverTransport implements ReceiverTransport {
       case SettingsRejected(:final reason):
         if (!_rejections.isClosed) _rejections.add(reason);
       case TrustedGrant(:final id, :final secret):
+        // Reconnect with the granted credential, and never ask again.
+        _credentialId = id;
+        _secret = secret;
+        _remember = false;
         if (!_grants.isClosed) _grants.add((id: id, secret: secret));
       default:
         break;

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
 void main() {
+  reconnectPolicyTests();
   final key = Uint8List.fromList(List.filled(32, 7));
 
   test('offer MAC does not validate as answer MAC (no reflection)', () {
@@ -49,5 +50,33 @@ void main() {
   test('validateRequest rejects a camera that does not exist', () {
     final r = StreamSettings.defaults.copyWith(camera: CameraFacing.front);
     expect(validateRequest(caps, r), 'unsupported_mode');
+  });
+}
+
+void reconnectPolicyTests() {
+  group('reconnect policy', () {
+    test('only busy and locked_out are retryable', () {
+      expect(isRetryableWhileReconnecting('busy'), isTrue);
+      expect(isRetryableWhileReconnecting('locked_out'), isTrue);
+      expect(isRetryableWhileReconnecting('bad_credentials'), isFalse);
+      expect(isRetryableWhileReconnecting('protocol'), isFalse);
+    });
+
+    test('delay honours retryAfter for locked_out, capped at 60 s', () {
+      const step = Duration(seconds: 2);
+      expect(reconnectDelay('busy', 30, step), step);
+      expect(reconnectDelay('locked_out', null, step), step);
+      expect(reconnectDelay('locked_out', 20, step), const Duration(seconds: 20));
+      expect(reconnectDelay('locked_out', 1, step), step);
+      expect(reconnectDelay('locked_out', 900, step), maxReconnectDelay);
+    });
+
+    test('RememberGate allows one grant per session', () {
+      final g = RememberGate();
+      expect(g.tryConsume(), isTrue);
+      expect(g.tryConsume(), isFalse);
+      g.reset();
+      expect(g.tryConsume(), isTrue);
+    });
   });
 }

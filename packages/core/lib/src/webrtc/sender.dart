@@ -37,7 +37,12 @@ class WebRtcSenderTransport implements SenderTransport {
   bool _busy = false;
   bool _closed = false;
   RTCPeerConnection? _pc;
-  MediaStream? _media;
+  MediaStream? _media; // video capture (camera)
+  MediaStream? _audioMedia; // microphone capture, null while audio is off
+  RTCRtpSender? _videoSender;
+  RTCRtpSender? _audioSender;
+  final _remember = RememberGate();
+  Future<void> _tail = Future<void>.value();
   RTCDataChannel? _control;
   MessageChannel? _channel;
   Uint8List? _key;
@@ -110,14 +115,17 @@ class WebRtcSenderTransport implements SenderTransport {
       );
       _key = auth.sessionKey;
       _credentialId = auth.credentialId;
+      if (!identical(_channel, ch)) throw StateError('stopped');
       _set(TransportState.connecting);
       await _negotiate(ch);
+      if (!identical(_channel, ch)) throw StateError('stopped');
       _set(TransportState.connected);
     } catch (_) {
       try {
         await _teardown();
       } catch (_) {}
-      _set(TransportState.idle);
+      // A late failure must not overwrite `closed` after stop()/dispose().
+      if (identical(_channel, ch)) _set(TransportState.idle);
     } finally {
       if (identical(_channel, ch)) _channel = null;
       try {
@@ -135,9 +143,28 @@ class WebRtcSenderTransport implements SenderTransport {
     });
     _pc = pc;
 
-    for (final t in _media!.getTracks()) {
-      await pc.addTrack(t, _media!);
-    }
+    // Always negotiate both m-lines so audio can be toggled later without
+    // renegotiation. Senders are kept by kind (sender.track goes null after
+    // replaceTrack(null)).
+    final stream = _media!;
+    final vt = await pc.addTransceiver(
+        track: stream.getVideoTracks().first,
+        kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+        init: RTCRtpTransceiverInit(
+            direction: TransceiverDirection.SendOnly, streams: [stream]));
+    _videoSender = vt.sender;
+    final audioTracks = _audioMedia?.getAudioTracks() ?? <MediaStreamTrack>[];
+    final audioInit = RTCRtpTransceiverInit(
+        direction: TransceiverDirection.SendOnly, streams: [stream]);
+    // With audio off the m-line still exists (kind only, no track).
+    final at = audioTracks.isEmpty
+        ? await pc.addTransceiver(
+            kind: RTCRtpMediaType.RTCRtpMediaTypeAudio, init: audioInit)
+        : await pc.addTransceiver(
+            track: audioTracks.first,
+            kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+            init: audioInit);
+    _audioSender = at.sender;
     final control = await pc.createDataChannel(
         'control', RTCDataChannelInit()..ordered = true);
     _control = control;
@@ -151,8 +178,11 @@ class WebRtcSenderTransport implements SenderTransport {
           s == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
         // Ignore events from a peer connection that is no longer current.
         if (!identical(_pc, pc)) return;
-        unawaited(_teardown().then((_) => _set(TransportState.idle),
-            onError: (Object _) => _set(TransportState.idle)));
+        void idle() {
+          if (_current != TransportState.closed) _set(TransportState.idle);
+        }
+
+        unawaited(_teardown().then((_) => idle(), onError: (Object _) => idle()));
       }
     };
 
@@ -185,9 +215,9 @@ class WebRtcSenderTransport implements SenderTransport {
     await done.future.timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
-  Future<MediaStream> _capture(StreamSettings s) {
+  Future<MediaStream> _captureVideo(StreamSettings s) {
     return navigator.mediaDevices.getUserMedia({
-      'audio': s.audioEnabled,
+      'audio': false,
       'video': {
         'facingMode': s.camera == CameraFacing.front ? 'user' : 'environment',
         'width': {'ideal': s.width},
@@ -197,15 +227,34 @@ class WebRtcSenderTransport implements SenderTransport {
     });
   }
 
-  Future<void> _openMedia() async {
-    _media = await _capture(_settings);
+  Future<MediaStream> _captureAudio() {
+    return navigator.mediaDevices
+        .getUserMedia({'audio': true, 'video': false});
   }
 
+  Future<void> _openMedia() async {
+    _media = await _captureVideo(_settings);
+    if (_settings.audioEnabled) _audioMedia = await _captureAudio();
+  }
+
+  Future<void> _stopStream(MediaStream? m) async {
+    if (m == null) return;
+    try {
+      for (final t in m.getTracks()) {
+        await t.stop();
+      }
+    } catch (_) {}
+    try {
+      await m.dispose();
+    } catch (_) {}
+  }
+
+  /// Best effort: a failed bitrate/frame-rate cap must never abort
+  /// negotiation or a settings change.
   Future<void> _applyEncoding() async {
-    final pc = _pc;
-    if (pc == null) return;
-    for (final sender in await pc.getSenders()) {
-      if (sender.track?.kind != 'video') continue;
+    try {
+      final sender = _videoSender;
+      if (sender == null) return;
       final p = sender.parameters;
       p.degradationPreference = RTCDegradationPreference.MAINTAIN_FRAMERATE;
       final encodings = p.encodings ?? [RTCRtpEncoding()];
@@ -215,37 +264,87 @@ class WebRtcSenderTransport implements SenderTransport {
       }
       p.encodings = encodings;
       await sender.setParameters(p);
-    }
+    } catch (_) {}
+  }
+
+  /// Runs [f] after every previously queued operation finished.
+  Future<T> _serial<T>(Future<T> Function() f) {
+    final run = _tail.then((_) => f());
+    _tail = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
   }
 
   @override
-  Future<void> applySettings(StreamSettings s) async {
+  Future<void> applySettings(StreamSettings s) => _serial(() => _apply(s));
+
+  Future<void> _apply(StreamSettings s) async {
     final reason = validateRequest(_caps, s);
     if (reason != null) throw ArgumentError(reason);
-    final needsRecapture = s.width != _settings.width ||
-        s.height != _settings.height ||
-        s.fps != _settings.fps ||
-        s.camera != _settings.camera ||
-        s.audioEnabled != _settings.audioEnabled;
-    _settings = s;
     final pc = _pc;
-    if (needsRecapture && pc != null) {
-      final fresh = await _capture(s);
-      final old = _media;
-      for (final sender in await pc.getSenders()) {
-        final kind = sender.track?.kind;
-        if (kind == null) continue;
-        final replacement = fresh.getTracks().where((t) => t.kind == kind);
-        await sender
-            .replaceTrack(replacement.isEmpty ? null : replacement.first);
-      }
-      _media = fresh;
-      for (final t in old?.getTracks() ?? <MediaStreamTrack>[]) {
-        await t.stop();
-      }
-      await old?.dispose();
-      await _applyEncoding();
+    if (pc == null) {
+      _settings = s;
+      if (!_settingsChanges.isClosed) _settingsChanges.add(_settings);
+      return;
     }
+    final cur = _settings;
+    final videoChanged = s.width != cur.width ||
+        s.height != cur.height ||
+        s.fps != cur.fps ||
+        s.camera != cur.camera;
+    final audioChanged = s.audioEnabled != cur.audioEnabled;
+
+    MediaStream? freshVideo;
+    MediaStream? freshAudio;
+    final oldVideo = _media;
+    final oldAudio = _audioMedia;
+    MediaStreamTrack? oldVideoTrack;
+    var videoSwapped = false;
+    try {
+      if (videoChanged) {
+        freshVideo = await _captureVideo(s);
+        final vs = _videoSender;
+        final tracks = freshVideo.getVideoTracks();
+        if (vs == null || tracks.isEmpty) throw StateError('no video sender');
+        oldVideoTrack = vs.track;
+        await vs.replaceTrack(tracks.first);
+        videoSwapped = true;
+      }
+      if (audioChanged) {
+        final audioSender = _audioSender;
+        if (audioSender == null) throw StateError('no audio sender');
+        if (s.audioEnabled) {
+          freshAudio = await _captureAudio();
+          final tracks = freshAudio.getAudioTracks();
+          if (tracks.isEmpty) throw StateError('no audio track');
+          await audioSender.replaceTrack(tracks.first);
+        } else {
+          await audioSender.replaceTrack(null);
+        }
+      }
+      if (!identical(_pc, pc)) throw StateError('session ended');
+    } catch (e) {
+      // Keep the old stream and settings; release whatever was captured.
+      if (videoSwapped) {
+        try {
+          await _videoSender?.replaceTrack(oldVideoTrack);
+        } catch (_) {}
+      }
+      await _stopStream(freshVideo);
+      await _stopStream(freshAudio);
+      rethrow;
+    }
+
+    // Commit only now that capture + replaceTrack succeeded.
+    _settings = s;
+    if (freshVideo != null) {
+      _media = freshVideo;
+      await _stopStream(oldVideo);
+    }
+    if (audioChanged) {
+      _audioMedia = freshAudio;
+      await _stopStream(oldAudio);
+    }
+    await _applyEncoding();
     if (!_settingsChanges.isClosed) _settingsChanges.add(_settings);
     _sendState();
   }
@@ -283,9 +382,10 @@ class WebRtcSenderTransport implements SenderTransport {
                 encodeMessage(const SettingsRejected('apply_failed'))));
           }
         case RememberRequest():
-          if (_credentialId == pinCredentialId) {
+          if (_credentialId == pinCredentialId && _remember.tryConsume()) {
+            final c = _control; // grant goes to the channel that asked
             final g = await trusted.add('PC ${trusted.entries.length + 1}');
-            _control?.send(RTCDataChannelMessage(
+            c?.send(RTCDataChannelMessage(
                 encodeMessage(TrustedGrant(g.id, g.secret))));
           }
         default:
@@ -299,18 +399,19 @@ class WebRtcSenderTransport implements SenderTransport {
   Future<void> _teardown() async {
     final pc = _pc;
     final media = _media;
+    final audio = _audioMedia;
     _pc = null;
     _control = null;
     _media = null;
+    _audioMedia = null;
+    _videoSender = null;
+    _audioSender = null;
     _key = null;
     _credentialId = null;
     _busy = false;
-    try {
-      for (final t in media?.getTracks() ?? <MediaStreamTrack>[]) {
-        await t.stop();
-      }
-      await media?.dispose();
-    } catch (_) {}
+    _remember.reset();
+    await _stopStream(media);
+    await _stopStream(audio);
     try {
       await pc?.close();
     } catch (_) {}
