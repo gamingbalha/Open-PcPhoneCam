@@ -24,7 +24,7 @@ class AndroidForegroundController implements ForegroundController {
 
   @override
   Future<void> start() async {
-    await FlutterForegroundTask.startService(
+    final result = await FlutterForegroundTask.startService(
       notificationTitle: 'PCPhoneCam',
       notificationText: 'Streaming camera to your PC',
       serviceTypes: [
@@ -32,6 +32,9 @@ class AndroidForegroundController implements ForegroundController {
         ForegroundServiceTypes.microphone,
       ],
     );
+    if (result is ServiceRequestFailure) {
+      throw StateError('Foreground service failed to start: ${result.error}');
+    }
   }
 
   @override

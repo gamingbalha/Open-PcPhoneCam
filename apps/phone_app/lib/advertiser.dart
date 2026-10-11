@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:nsd/nsd.dart' as nsd;
@@ -20,7 +21,7 @@ class NsdAdvertiser implements Advertiser {
       name: name,
       type: serviceType,
       port: port,
-      txt: {'id': Uint8List.fromList(deviceId.codeUnits)},
+      txt: {'id': Uint8List.fromList(utf8.encode(deviceId))},
     ));
   }
 

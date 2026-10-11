@@ -4,9 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 import 'package:phone_app/advertiser.dart';
 import 'package:phone_app/camera_capabilities_source.dart';
+import 'package:phone_app/foreground.dart';
 import 'package:phone_app/phone_controller.dart';
 
 class _FakeSender implements SenderTransport {
+  int startCalls = 0;
+  int stopCalls = 0;
+  Completer<void>? startGate;
+  bool failStop = false;
   final _s = StreamController<TransportState>.broadcast();
   final _c = StreamController<StreamSettings>.broadcast();
   bool started = false;
@@ -21,11 +26,17 @@ class _FakeSender implements SenderTransport {
   Stream<StreamSettings> get settingsChanges => _c.stream;
   @override
   Future<int> start() async {
+    startCalls++;
+    await startGate?.future;
     started = true;
     return 4242;
   }
   @override
-  Future<void> stop() async => started = false;
+  Future<void> stop() async {
+    stopCalls++;
+    started = false;
+    if (failStop) throw StateError('stop failed');
+  }
   @override
   Future<void> applySettings(StreamSettings s) async {
     _settings = s;
@@ -54,8 +65,37 @@ class _FakeAdvertiser implements Advertiser {
     this.deviceId = deviceId;
   }
   @override
-  Future<void> unregister() async => port = null;
+  Future<void> unregister() async {
+    unregisterCalls++;
+    port = null;
+  }
+  int unregisterCalls = 0;
 }
+
+class _FakeForeground implements ForegroundController {
+  int starts = 0;
+  int stops = 0;
+  @override
+  Future<void> start() async => starts++;
+  @override
+  Future<void> stop() async => stops++;
+}
+
+PhoneController _make({
+  SenderTransport? t,
+  Advertiser? adv,
+  ForegroundController? fg,
+}) =>
+    PhoneController(
+      transport: t ?? _FakeSender(),
+      pin: PinService(),
+      trusted: TrustedStore(MemoryKeyValueStore()),
+      capabilities: _FakeCaps(),
+      advertiser: adv ?? _FakeAdvertiser(),
+      deviceId: 'd',
+      deviceName: 'n',
+      foreground: fg,
+    );
 
 void main() {
   test('startStreaming starts transport and advertises its port', () async {
@@ -129,5 +169,64 @@ void main() {
     expect(c.streaming, isFalse);
     expect(t.started, isFalse);
     expect(adv.port, isNull);
+  });
+
+  test('double startStreaming starts the transport only once', () async {
+    final t = _FakeSender()..startGate = Completer<void>();
+    final c = _make(t: t);
+    final first = c.startStreaming();
+    final second = c.startStreaming(); // double tap while in flight
+    await Future<void>.delayed(Duration.zero);
+    t.startGate!.complete();
+    await Future.wait([first, second]);
+    expect(t.startCalls, 1);
+    expect(c.streaming, isTrue);
+    await c.startStreaming(); // already streaming: no-op
+    expect(t.startCalls, 1);
+  });
+
+  test('double stopStreaming does not stop twice', () async {
+    final t = _FakeSender();
+    final c = _make(t: t);
+    await c.startStreaming();
+    await Future.wait([c.stopStreaming(), c.stopStreaming()]);
+    expect(t.stopCalls, 1);
+    expect(c.streaming, isFalse);
+  });
+
+  test('stopStreaming while start is in flight is ignored', () async {
+    final t = _FakeSender()..startGate = Completer<void>();
+    final c = _make(t: t);
+    final start = c.startStreaming();
+    await Future<void>.delayed(Duration.zero);
+    await c.stopStreaming();
+    t.startGate!.complete();
+    await start;
+    expect(c.streaming, isTrue);
+    expect(t.started, isTrue);
+  });
+
+  test('no notifyListeners after dispose', () async {
+    final t = _FakeSender()..startGate = Completer<void>();
+    final c = _make(t: t);
+    final start = c.startStreaming();
+    await Future<void>.delayed(Duration.zero);
+    c.dispose();
+    t.startGate!.complete();
+    await start; // would throw if notifyListeners ran after dispose
+  });
+
+  test('stopStreaming runs every step even if one fails, then rethrows',
+      () async {
+    final t = _FakeSender();
+    final adv = _FakeAdvertiser();
+    final fg = _FakeForeground();
+    final c = _make(t: t, adv: adv, fg: fg);
+    await c.startStreaming();
+    t.failStop = true;
+    await expectLater(c.stopStreaming(), throwsStateError);
+    expect(c.streaming, isFalse);
+    expect(adv.unregisterCalls, 1);
+    expect(fg.stops, 1);
   });
 }

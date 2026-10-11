@@ -24,10 +24,19 @@ class PhoneController extends ChangeNotifier {
         _foreground = foreground {
     _subs.add(transport.state.listen((s) {
       connection = s;
-      notifyListeners();
+      // The UI reads `trustedPcs` in build, so this also refreshes the list
+      // of trusted PCs when a new PC pairs.
+      _notify();
     }));
-    _subs.add(transport.settingsChanges.listen((_) => notifyListeners()));
-    _subs.add(_pin.changes.listen((_) => notifyListeners()));
+    _subs.add(transport.settingsChanges.listen((_) => _notify()));
+    _subs.add(_pin.changes.listen((_) => _notify()));
+    // Load capabilities up front so the settings panel is available before
+    // streaming. A failing query must not crash startup; startStreaming
+    // retries and surfaces the error.
+    unawaited(_capsSource.load().then((c) {
+      caps = c;
+      _notify();
+    }).catchError((Object _) {}));
   }
 
   final SenderTransport transport;
@@ -44,26 +53,42 @@ class PhoneController extends ChangeNotifier {
   TransportState connection = TransportState.idle;
   CameraCapabilities caps = CameraCapabilities({});
 
+  bool _busy = false;
+  bool _disposed = false;
+
   String get pin => _pin.pin;
   StreamSettings get settings => transport.settings;
   List<TrustedEntry> get trustedPcs => _trusted.entries;
 
-  Future<void> startStreaming() async {
-    caps = await _capsSource.load();
-    try {
-      await _foreground?.start();
-      final port = await transport.start();
-      await _advertiser.register(
-          name: deviceName, deviceId: deviceId, port: port);
-    } catch (_) {
-      await _rollback();
-      rethrow;
-    }
-    streaming = true;
-    notifyListeners();
+  void _notify() {
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> _rollback() async {
+  /// No-op while another start/stop is in flight or already streaming.
+  Future<void> startStreaming() async {
+    if (_busy || streaming) return;
+    _busy = true;
+    try {
+      caps = await _capsSource.load();
+      try {
+        await _foreground?.start();
+        final port = await transport.start();
+        await _advertiser.register(
+            name: deviceName, deviceId: deviceId, port: port);
+      } catch (_) {
+        await _rollback();
+        rethrow;
+      }
+      streaming = true;
+      _notify();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Best-effort teardown; returns the first error (if any).
+  Future<Object?> _teardown() async {
+    Object? first;
     for (final undo in <Future<void> Function()>[
       _advertiser.unregister,
       transport.stop,
@@ -71,34 +96,46 @@ class PhoneController extends ChangeNotifier {
     ]) {
       try {
         await undo();
-      } catch (_) {
-        // best-effort cleanup; the original error is rethrown
+      } catch (e) {
+        first ??= e;
       }
     }
     streaming = false;
+    return first;
   }
 
+  Future<void> _rollback() async {
+    // The original error is rethrown by the caller; cleanup errors are dropped.
+    await _teardown();
+  }
+
+  /// No-op while another start/stop is in flight or not streaming.
   Future<void> stopStreaming() async {
-    await _advertiser.unregister();
-    await transport.stop();
-    await _foreground?.stop();
-    streaming = false;
-    notifyListeners();
+    if (_busy || !streaming) return;
+    _busy = true;
+    try {
+      final error = await _teardown();
+      _notify();
+      if (error != null) throw error;
+    } finally {
+      _busy = false;
+    }
   }
 
   Future<void> update(StreamSettings s) async {
     if (!caps.supports(s.camera, s.width, s.height, s.fps)) return;
     await transport.applySettings(s);
-    notifyListeners();
+    _notify();
   }
 
   Future<void> revoke(String id) async {
     await _trusted.remove(id);
-    notifyListeners();
+    _notify();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     for (final s in _subs) {
       s.cancel();
     }
