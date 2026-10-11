@@ -6,3 +6,7 @@ export 'src/auth/trusted_store.dart';
 export 'src/signaling/channel.dart' hide MemoryChannel;
 export 'src/signaling/handshake.dart';
 export 'src/signaling/server.dart';
+export 'src/transport.dart';
+export 'src/bitrate.dart';
+export 'src/backoff.dart';
+export 'src/discovery.dart';
