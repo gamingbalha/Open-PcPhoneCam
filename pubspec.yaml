@@ -1,0 +1,8 @@
+name: pcphonecam_workspace
+publish_to: none
+environment:
+  sdk: ^3.6.0
+workspace:
+  - packages/core
+  - apps/phone_app
+  - apps/pc_app
