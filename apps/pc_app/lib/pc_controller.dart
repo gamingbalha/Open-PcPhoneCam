@@ -56,13 +56,19 @@ class PcController extends ChangeNotifier {
       {bool remember = false}) async {
     _begin(e, usedRemembered: false);
     await _connect(
-        e, () => transport.connect(e,
+        e,
+        () => transport.connect(e,
             credentialId: pinCredentialId, secret: pin, remember: remember));
   }
 
   Future<void> connectRemembered(PhoneEndpoint e) async {
     final t = _remembered.lookup(e.deviceId);
-    if (t == null) return;
+    if (t == null) {
+      error = 'No saved token for this phone. Enter its PIN.';
+      saveWarning = null;
+      _notify();
+      return;
+    }
     _begin(e, usedRemembered: true);
     await _connect(
         e, () => transport.connect(e, credentialId: t.id, secret: t.secret));
@@ -97,10 +103,26 @@ class PcController extends ChangeNotifier {
     _notify();
   }
 
+  /// Sends a settings request to the phone; failures are surfaced through
+  /// [error] instead of propagating.
+  Future<void> requestSettings(StreamSettings s) async {
+    try {
+      await transport.requestSettings(s);
+    } catch (_) {
+      error = 'Could not send the setting to the phone.';
+      _notify();
+    }
+  }
+
   Future<void> disconnect() async {
-    await transport.disconnect();
-    connection = transport.currentState;
-    _notify();
+    error = null;
+    saveWarning = null;
+    try {
+      await transport.disconnect();
+    } finally {
+      connection = transport.currentState;
+      _notify();
+    }
   }
 
   Future<void> _onGrant(({String id, String secret}) g) async {

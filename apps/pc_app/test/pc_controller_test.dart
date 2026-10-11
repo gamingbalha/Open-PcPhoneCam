@@ -56,6 +56,38 @@ void main() {
     expect(t.connectCalls.single.secret, 'sec');
   });
 
+  test('connectRemembered without a stored token sets an error', () async {
+    await c.connectRemembered(phone);
+    expect(c.error, 'No saved token for this phone. Enter its PIN.');
+    expect(t.connectCalls, isEmpty);
+    expect(c.connection, TransportState.idle);
+  });
+
+  test('disconnect and a new attempt clear error and save warning', () async {
+    t.failWith('bad_credentials');
+    await c.connectWithPin(phone, '000000');
+    expect(c.error, isNotNull);
+    await c.disconnect();
+    expect(c.error, isNull);
+    expect(c.saveWarning, isNull);
+    t.failWith('busy');
+    await c.connectWithPin(phone, '000000');
+    expect(c.error, contains('another PC'));
+    await c.connectWithPin(phone, '123456');
+    expect(c.error, isNull);
+    expect(t.connectCalls.length, 3);
+  });
+
+  test('requestSettings surfaces a thrown error instead of propagating',
+      () async {
+    final bad = _ThrowingTransport();
+    final c2 = PcController(
+        transport: bad, discovery: _Discovery(), remembered: remembered);
+    await c2.requestSettings(StreamSettings.defaults);
+    expect(c2.error, isNotNull);
+    c2.dispose();
+  });
+
   test('auth failure exposes a readable error', () async {
     t.failWith('bad_credentials');
     await c.connectWithPin(phone, '000000');
@@ -124,6 +156,12 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(n, 0);
   });
+}
+
+class _ThrowingTransport extends FakeReceiverTransport {
+  @override
+  Future<void> requestSettings(StreamSettings s) async =>
+      throw StateError('channel closed');
 }
 
 class _FailingStore implements KeyValueStore, WriteErrorSource {

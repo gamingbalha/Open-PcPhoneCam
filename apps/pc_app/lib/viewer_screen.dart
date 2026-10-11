@@ -1,8 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
 import 'pc_controller.dart';
 import 'settings_panel.dart';
+
+/// Overlay text for the viewer; null when the stream is live.
+String? viewerStatusText(TransportState s, String? error) => switch (s) {
+      TransportState.connected => null,
+      TransportState.reconnecting => 'Reconnecting…',
+      TransportState.failed => error ?? 'Connection failed',
+      TransportState.closed || TransportState.idle => 'Disconnected',
+      TransportState.connecting ||
+      TransportState.authenticating =>
+        'Connecting…',
+    };
 
 class ViewerScreen extends StatelessWidget {
   const ViewerScreen({
@@ -29,12 +42,11 @@ class ViewerScreen extends StatelessWidget {
         // The receiver's video view applies the rotation itself.
         final turns = eff?.orientation.quarterTurns ?? 0;
         final failed = controller.connection == TransportState.failed;
-        final status = switch (controller.connection) {
-          TransportState.reconnecting => 'Reconnecting…',
-          TransportState.connected => null,
-          TransportState.failed => controller.error ?? 'Connection failed',
-          _ => 'Connecting…',
-        };
+        final ended = failed ||
+            controller.connection == TransportState.closed ||
+            controller.connection == TransportState.idle;
+        final status =
+            viewerStatusText(controller.connection, controller.error);
         final warning = controller.saveWarning;
         final scheme = Theme.of(context).colorScheme;
         return Scaffold(
@@ -51,7 +63,7 @@ class ViewerScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Chip(label: Text(status)),
-                        if (failed) ...[
+                        if (ended) ...[
                           const SizedBox(height: 12),
                           FilledButton(
                             onPressed: _back,
@@ -84,12 +96,17 @@ class ViewerScreen extends StatelessWidget {
                     ),
                   IgnorePointer(
                     ignoring: caps == null,
-                    child: Opacity(
-                      opacity: caps == null ? 0.4 : 1,
-                      child: SettingsPanel(
-                        settings: eff ?? StreamSettings.defaults,
-                        caps: caps ?? CameraCapabilities(const {}),
-                        onChanged: t.requestSettings,
+                    child: ExcludeFocus(
+                      excluding: caps == null,
+                      child: Opacity(
+                        opacity: caps == null ? 0.4 : 1,
+                        child: SettingsPanel(
+                          settings: eff ?? StreamSettings.defaults,
+                          caps: caps ?? CameraCapabilities(const {}),
+                          onChanged: caps == null
+                              ? (_) {}
+                              : (s) => unawaited(controller.requestSettings(s)),
+                        ),
                       ),
                     ),
                   ),
@@ -102,8 +119,8 @@ class ViewerScreen extends StatelessWidget {
                   if (warning != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: Text(warning,
-                          style: TextStyle(color: scheme.error)),
+                      child:
+                          Text(warning, style: TextStyle(color: scheme.error)),
                     ),
                 ]),
               ),
