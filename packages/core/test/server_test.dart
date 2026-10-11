@@ -4,6 +4,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
+/// Completes when the server closes the connection (the client's stream ends).
+Future<void> _closedByServer(WebSocket ws) {
+  final c = Completer<void>();
+  ws.listen((_) {}, onDone: c.complete, onError: (Object _) {});
+  return c.future.timeout(const Duration(seconds: 3));
+}
+
 void main() {
   test('delivers a decoded message from a client', () async {
     final received = Completer<Message>();
@@ -121,5 +128,40 @@ void main() {
     await b.close();
     await c.close();
     await server.stop();
+  });
+
+  test('callback that throws closes the client socket (async and sync)',
+      () async {
+    for (final asyncThrow in [true, false]) {
+      final server = SignalingServer(onChannel: (ch) {
+        if (asyncThrow) return Future<void>.error(StateError('boom'));
+        throw StateError('boom');
+      });
+      final port = await server.start();
+      final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+      await _closedByServer(ws);
+      await server.stop();
+    }
+  });
+
+  test('start called twice returns the same port', () async {
+    final server = SignalingServer(onChannel: (ch) {});
+    final a = await server.start();
+    final b = await server.start();
+    expect(b, a);
+    await server.stop();
+  });
+
+  test('stop closes connections that are still open', () async {
+    final server = SignalingServer(onChannel: (ch) async {
+      await ch.receive(timeout: const Duration(seconds: 30)).then((_) {},
+          onError: (Object _) {});
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final closed = _closedByServer(ws);
+    await server.stop();
+    await closed;
   });
 }

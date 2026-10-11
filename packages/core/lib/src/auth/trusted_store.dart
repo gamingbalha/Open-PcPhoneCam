@@ -38,12 +38,26 @@ class TrustedEntry {
 
 class TrustedStore {
   TrustedStore(this._kv) {
-    final raw = _kv.read(_key);
-    if (raw != null) {
-      for (final e in jsonDecode(raw) as List) {
-        final entry = TrustedEntry.fromJson((e as Map).cast<String, Object?>());
-        _entries[entry.id] = entry;
+    // Corrupted persisted data must never prevent startup: start empty and
+    // keep whatever entries are valid.
+    try {
+      final raw = _kv.read(_key);
+      if (raw != null) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final e in decoded) {
+            try {
+              final entry = TrustedEntry.fromJson(
+                  (e as Map).cast<String, Object?>());
+              _entries[entry.id] = entry;
+            } catch (_) {
+              // skip invalid entry
+            }
+          }
+        }
       }
+    } catch (_) {
+      _entries.clear();
     }
   }
 

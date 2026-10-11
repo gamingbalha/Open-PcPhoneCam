@@ -21,4 +21,8 @@ void main() {
     b.reset();
     expect(b.next(), first);
   });
+
+  test('empty steps are rejected', () {
+    expect(() => Backoff(steps: const []), throwsA(isA<AssertionError>()));
+  });
 }

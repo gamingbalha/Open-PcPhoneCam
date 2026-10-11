@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 
@@ -27,5 +29,27 @@ void main() {
 
   test('unknown id returns null', () {
     expect(TrustedStore(MemoryKeyValueStore()).lookup('nope'), isNull);
+  });
+
+  test('corrupted persisted data starts empty without throwing', () {
+    for (final raw in ['not json at all {{{', '{"a": 1}', '42', '"str"', '[1,2]']) {
+      final kv = MemoryKeyValueStore();
+      kv.write('trusted_entries', raw);
+      expect(TrustedStore(kv).entries, isEmpty, reason: raw);
+    }
+  });
+
+  test('invalid entries are skipped, valid ones kept', () async {
+    final kv = MemoryKeyValueStore();
+    final good = TrustedStore(kv);
+    final g = await good.add('PC');
+    final entries = jsonDecode(kv.read('trusted_entries')!) as List;
+    entries.add({'id': 'bad', 'label': 'x', 'salt': 'zz', 'v': 'nothex'});
+    entries.add({'id': 5});
+    entries.add('junk');
+    await kv.write('trusted_entries', jsonEncode(entries));
+    final again = TrustedStore(kv);
+    expect(again.entries.map((e) => e.id), [g.id]);
+    expect(again.lookup('bad'), isNull);
   });
 }

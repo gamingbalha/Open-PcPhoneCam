@@ -7,7 +7,7 @@ class Backoff {
       Duration(seconds: 8),
       Duration(seconds: 15),
     ],
-  });
+  }) : assert(steps.isNotEmpty, 'steps must not be empty');
 
   final List<Duration> steps;
   int _i = 0;
