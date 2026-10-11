@@ -48,4 +48,16 @@ void main() {
     final big = '{"t":"offer","sdp":"${'x' * (maxMessageBytes + 1)}","mac":""}';
     expect(() => decodeMessage(big), throwsFormatException);
   });
+
+  test('wrong-typed fields throw FormatException', () {
+    for (final raw in [
+      '{"t":"settings_request","settings":5}',
+      '{"t":"settings_state","effective":[],"capabilities":{}}',
+      '{"t":"auth_fail","reason":"x","retryAfterSeconds":"5"}',
+      '{"t":null}',
+      '{"t":5}',
+    ]) {
+      expect(() => decodeMessage(raw), throwsFormatException, reason: raw);
+    }
+  });
 }

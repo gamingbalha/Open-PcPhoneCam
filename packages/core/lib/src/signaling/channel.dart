@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:async/async.dart';
@@ -82,6 +83,14 @@ class WebSocketMessageChannel implements MessageChannel {
       throw ProtocolException('transport error');
     }
     if (raw is! String) throw ProtocolException('binary frame');
+    // maxMessageBytes is a UTF-16 length check in decodeMessage; also cap the
+    // real wire size. Cheap pre-check first: >3 bytes per UTF-16 unit is
+    // impossible, so only exact-measure when it could matter.
+    if (raw.length > maxMessageBytes ||
+        (raw.length * 3 > maxMessageBytes &&
+            utf8.encode(raw).length > maxMessageBytes)) {
+      throw ProtocolException('frame too large');
+    }
     try {
       return decodeMessage(raw);
     } on FormatException catch (e) {

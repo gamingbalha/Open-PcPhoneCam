@@ -1,0 +1,125 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pcphonecam_core/pcphonecam_core.dart';
+
+void main() {
+  test('delivers a decoded message from a client', () async {
+    final received = Completer<Message>();
+    final server = SignalingServer(onChannel: (ch) async {
+      received.complete(await ch.receive());
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+    ws.add(encodeMessage(const Bye()));
+    expect(await received.future, isA<Bye>());
+    await ws.close();
+    await server.stop();
+  });
+
+  test('garbage frame yields ProtocolException; server keeps serving '
+      '(review focus 4)', () async {
+    final errors = <Object>[];
+    final good = Completer<Message>();
+    var n = 0;
+    final server = SignalingServer(onChannel: (ch) async {
+      n++;
+      try {
+        final m = await ch.receive();
+        if (!good.isCompleted) good.complete(m);
+      } catch (e) {
+        errors.add(e);
+        await ch.close();
+      }
+    });
+    final port = await server.start();
+
+    final bad = await WebSocket.connect('ws://127.0.0.1:$port');
+    bad.add('{{{not json');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(errors.single, isA<ProtocolException>());
+
+    final ok = await WebSocket.connect('ws://127.0.0.1:$port');
+    ok.add(encodeMessage(const Bye()));
+    expect(await good.future, isA<Bye>());
+    expect(n, 2);
+    await bad.close();
+    await ok.close();
+    await server.stop();
+  });
+
+  test('oversized frame is rejected', () async {
+    final errors = <Object>[];
+    final server = SignalingServer(onChannel: (ch) async {
+      try {
+        await ch.receive();
+      } catch (e) {
+        errors.add(e);
+      }
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+    ws.add('x' * (maxMessageBytes + 10));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(errors.single, isA<ProtocolException>());
+    await ws.close();
+    await server.stop();
+  });
+
+  test('multi-byte frame within UTF-16 cap but over byte cap is rejected '
+      'before decoding', () async {
+    final errors = <Object>[];
+    final server = SignalingServer(onChannel: (ch) async {
+      try {
+        await ch.receive();
+      } catch (e) {
+        errors.add(e);
+      }
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+    // 30000 UTF-16 units (< 65536) but 90000 UTF-8 bytes.
+    ws.add('€' * 30000);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(errors.single, isA<ProtocolException>());
+    expect((errors.single as ProtocolException).message, 'frame too large');
+    await ws.close();
+    await server.stop();
+  });
+
+  test('socket that closes without sending, and a throwing callback, do not '
+      'crash the server', () async {
+    final errors = <Object>[];
+    var n = 0;
+    final second = Completer<Message>();
+    final server = SignalingServer(onChannel: (ch) async {
+      n++;
+      if (n == 1) {
+        try {
+          await ch.receive();
+        } catch (e) {
+          errors.add(e);
+        }
+        throw StateError('callback failure');
+      }
+      if (n == 2) throw StateError('sync-ish failure');
+      second.complete(await ch.receive());
+    });
+    final port = await server.start();
+
+    final a = await WebSocket.connect('ws://127.0.0.1:$port');
+    await a.close();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(errors.single, isA<ProtocolException>());
+
+    final b = await WebSocket.connect('ws://127.0.0.1:$port');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final c = await WebSocket.connect('ws://127.0.0.1:$port');
+    c.add(encodeMessage(const Bye()));
+    expect(await second.future, isA<Bye>());
+    await b.close();
+    await c.close();
+    await server.stop();
+  });
+}
