@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../auth/pin_service.dart';
 import '../crypto/srp.dart';
@@ -23,9 +27,22 @@ class AuthException implements Exception {
   String toString() => 'AuthException($reason, retryAfter: $retryAfterSeconds)';
 }
 
-// Used for unknown credential ids so the response is indistinguishable from
-// a wrong secret.
-final SrpVerifier _dummy = createSrpVerifier('unknown-credential-dummy');
+// Unknown credential ids get a dummy verifier so the response is
+// indistinguishable from a wrong secret. The salt is derived per id from a
+// per-process random key: stable for a given id (like a real credential's
+// salt) yet different between ids.
+final Uint8List _dummySaltKey = () {
+  final r = Random.secure();
+  return Uint8List.fromList(List<int>.generate(32, (_) => r.nextInt(256)));
+}();
+final BigInt _dummyVerifierValue =
+    createSrpVerifier('unknown-credential-dummy').verifier;
+
+SrpVerifier _dummyFor(String credentialId) {
+  final mac = Hmac(sha256, _dummySaltKey).convert(utf8.encode(credentialId));
+  return SrpVerifier(
+      Uint8List.fromList(mac.bytes.sublist(0, 16)), _dummyVerifierValue);
+}
 
 Future<ServerAuthResult> runServerHandshake(
   MessageChannel ch, {
@@ -44,7 +61,7 @@ Future<ServerAuthResult> runServerHandshake(
 
   final found = lookup(first.credentialId);
   final known = found != null;
-  final verifier = found ?? _dummy;
+  final verifier = found ?? _dummyFor(first.credentialId);
   final session = SrpServerSession(verifier);
   try {
     session.receiveA(fromHex(first.a));
@@ -70,7 +87,16 @@ Future<ServerAuthResult> runServerHandshake(
     ch.send(const AuthFail('protocol'));
     throw AuthException('protocol');
   }
-  final ok = session.verifyM1(m1Value);
+  // No await from here through recordFailure/recordSuccess: re-check lockout
+  // and that the credential was not rotated/removed since A was accepted, so
+  // parallel connections cannot bypass a lockout or use a stale verifier.
+  if (guard.isLockedOut) {
+    ch.send(AuthFail('locked_out', retryAfterSeconds: guard.retryAfterSeconds));
+    throw AuthException('locked_out', retryAfterSeconds: guard.retryAfterSeconds);
+  }
+  final current = lookup(first.credentialId);
+  final stale = known ? !identical(current, found) : current != null;
+  final ok = !stale && session.verifyM1(m1Value);
   if (!ok || !known) {
     guard.recordFailure();
     if (guard.isLockedOut) {
@@ -82,7 +108,8 @@ Future<ServerAuthResult> runServerHandshake(
     ch.send(const AuthFail('bad_credentials'));
     throw AuthException('bad_credentials');
   }
-  guard.recordSuccess();
+  // A trusted-token login must not reset the PIN failure counter.
+  if (first.credentialId == pinCredentialId) guard.recordSuccess();
   ch.send(AuthM2(toHex(session.m2)));
   return ServerAuthResult(session.sessionKey, first.credentialId);
 }

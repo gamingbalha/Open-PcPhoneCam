@@ -53,8 +53,9 @@ class MemoryChannel implements MessageChannel {
 
   @override
   Future<void> close() async {
-    await _in.close();
-    await _peer._in.close();
+    // Not awaited: close() on a controller nobody listened to never completes.
+    unawaited(_in.close());
+    unawaited(_peer._in.close());
   }
 }
 
@@ -77,6 +78,8 @@ class WebSocketMessageChannel implements MessageChannel {
       throw ProtocolException('channel closed');
     } on TimeoutException {
       throw ProtocolException('timeout');
+    } on Object {
+      throw ProtocolException('transport error');
     }
     if (raw is! String) throw ProtocolException('binary frame');
     try {
