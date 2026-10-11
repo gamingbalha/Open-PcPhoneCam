@@ -13,4 +13,8 @@ void main() {
       expect(connectionStatusText(s), isNot(s.name));
     }
   });
+
+  test('formatAddress joins ip and port', () {
+    expect(formatAddress('192.168.1.20', 5000), '192.168.1.20:5000');
+  });
 }

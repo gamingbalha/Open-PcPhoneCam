@@ -15,6 +15,9 @@ String connectionStatusText(TransportState s) => switch (s) {
       TransportState.closed => 'Disconnected',
     };
 
+/// `ip:port` as shown to the user for manual entry on the PC.
+String formatAddress(String ip, int port) => '$ip:$port';
+
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller});
   final PhoneController controller;
@@ -53,6 +56,16 @@ class HomeScreen extends StatelessWidget {
                 onPressed: c.busy ? null : c.toggle,
                 child: Text(c.streaming ? 'Stop' : 'Start streaming'),
               ),
+              if (c.streaming && c.port != null && c.addresses.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                for (final ip in c.addresses)
+                  SelectableText('Address: ${formatAddress(ip, c.port!)}',
+                      key: const Key('address')),
+                Text(
+                  'Use this if your PC does not find the phone automatically.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
               if (c.lastError != null) ...[
                 const SizedBox(height: 12),
                 Card(

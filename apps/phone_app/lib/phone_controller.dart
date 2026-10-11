@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
@@ -18,7 +19,9 @@ class PhoneController extends ChangeNotifier {
     required this.deviceName,
     ForegroundController? foreground,
     this.ensurePermissions,
-  })  : _pin = pin,
+    Future<List<String>> Function()? addressLookup,
+  })  : _addressLookup = addressLookup ?? _defaultAddresses,
+        _pin = pin,
         _trusted = trusted,
         _capsSource = capabilities,
         _advertiser = advertiser,
@@ -52,6 +55,7 @@ class PhoneController extends ChangeNotifier {
   /// Returns false when required permissions (camera) were denied. Null skips
   /// the check (tests).
   final Future<bool> Function()? ensurePermissions;
+  final Future<List<String>> Function() _addressLookup;
   final PinService _pin;
   final TrustedStore _trusted;
   final CameraCapabilitiesSource _capsSource;
@@ -60,6 +64,12 @@ class PhoneController extends ChangeNotifier {
   final _subs = <StreamSubscription<Object?>>[];
 
   bool streaming = false;
+
+  /// Port the transport listens on; null when not streaming.
+  int? port;
+
+  /// Non-loopback IPv4 addresses of this phone; empty when not streaming.
+  List<String> addresses = const [];
   TransportState connection = TransportState.idle;
   CameraCapabilities caps = CameraCapabilities({});
 
@@ -147,14 +157,16 @@ class PhoneController extends ChangeNotifier {
       }
       try {
         await _foreground?.start();
-        final port = await transport.start();
+        final p = await transport.start();
+        port = p;
         await _advertiser.register(
-            name: deviceName, deviceId: deviceId, port: port);
+            name: deviceName, deviceId: deviceId, port: p);
       } catch (_) {
         await _rollback();
         rethrow;
       }
       streaming = true;
+      addresses = await _loadAddresses();
     } catch (e) {
       lastError ??= 'Could not start streaming: $e';
       rethrow;
@@ -162,6 +174,24 @@ class PhoneController extends ChangeNotifier {
       _busy = false;
       _notify();
     }
+  }
+
+  Future<List<String>> _loadAddresses() async {
+    try {
+      return await _addressLookup();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<List<String>> _defaultAddresses() async {
+    final ifaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4, includeLoopback: false);
+    return [
+      for (final i in ifaces)
+        for (final a in i.addresses)
+          if (!a.isLoopback) a.address,
+    ];
   }
 
   /// Best-effort teardown; returns the first error (if any).
@@ -179,6 +209,8 @@ class PhoneController extends ChangeNotifier {
       }
     }
     streaming = false;
+    port = null;
+    addresses = const [];
     return first;
   }
 

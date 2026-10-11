@@ -103,6 +103,7 @@ PhoneController _make({
   ForegroundController? fg,
   CameraCapabilitiesSource? caps,
   Future<bool> Function()? perms,
+  Future<List<String>> Function()? addresses,
 }) {
   final transport = t ?? _FakeSender();
   if (transport is _FakeSender && caps != null) transport.load = caps.load;
@@ -116,10 +117,30 @@ PhoneController _make({
       deviceName: 'n',
       foreground: fg,
       ensurePermissions: perms,
+      addressLookup: addresses ?? () async => const [],
     );
 }
 
 void main() {
+  test('port and addresses are exposed while streaming only', () async {
+    final c = _make(addresses: () async => ['192.168.1.5']);
+    expect(c.port, isNull);
+    expect(c.addresses, isEmpty);
+    await c.startStreaming();
+    expect(c.port, 4242);
+    expect(c.addresses, ['192.168.1.5']);
+    await c.stopStreaming();
+    expect(c.port, isNull);
+    expect(c.addresses, isEmpty);
+  });
+
+  test('address lookup failure yields empty list and still streams', () async {
+    final c = _make(addresses: () async => throw StateError('no net'));
+    await c.startStreaming();
+    expect(c.streaming, isTrue);
+    expect(c.addresses, isEmpty);
+  });
+
   test('startStreaming starts transport and advertises its port', () async {
     final t = _FakeSender();
     final adv = _FakeAdvertiser();
