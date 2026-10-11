@@ -52,4 +52,16 @@ void main() {
     expect(again.entries.map((e) => e.id), [g.id]);
     expect(again.lookup('bad'), isNull);
   });
+
+  test('nextLabel is max suffix + 1 so labels stay unique after revoke',
+      () async {
+    final store = TrustedStore(MemoryKeyValueStore());
+    expect(store.nextLabel(), 'PC 1');
+    final a = await store.add(store.nextLabel());
+    await store.add(store.nextLabel());
+    expect(store.entries.map((e) => e.label), ['PC 1', 'PC 2']);
+    await store.remove(a.id);
+    await store.add(store.nextLabel());
+    expect(store.entries.map((e) => e.label), ['PC 2', 'PC 3']);
+  });
 }

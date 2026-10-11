@@ -11,6 +11,10 @@ import 'channel.dart';
 
 const String pinCredentialId = 'pin';
 
+/// How long the server waits for each handshake message from an
+/// unauthenticated peer before giving up (the caller then closes the socket).
+const Duration handshakeReceiveTimeout = Duration(seconds: 15);
+
 typedef CredentialLookup = SrpVerifier? Function(String credentialId);
 
 class ServerAuthResult {
@@ -48,8 +52,9 @@ Future<ServerAuthResult> runServerHandshake(
   MessageChannel ch, {
   required CredentialLookup lookup,
   required AttemptGuard guard,
+  Duration receiveTimeout = handshakeReceiveTimeout,
 }) async {
-  final first = await ch.receive();
+  final first = await ch.receive(timeout: receiveTimeout);
   if (first is! AuthA) {
     ch.send(const AuthFail('protocol'));
     throw AuthException('protocol');
@@ -75,7 +80,7 @@ Future<ServerAuthResult> runServerHandshake(
   }
   ch.send(AuthB(bytesToHex(verifier.salt), toHex(session.B)));
 
-  final m1 = await ch.receive();
+  final m1 = await ch.receive(timeout: receiveTimeout);
   if (m1 is! AuthM1) {
     ch.send(const AuthFail('protocol'));
     throw AuthException('protocol');

@@ -29,6 +29,17 @@ abstract interface class SenderTransport implements Transport {
 
   /// Phone-side change of settings (phone is the authority).
   Future<void> applySettings(StreamSettings s);
+
+  /// Ends the live session if it was authenticated with [credentialId]
+  /// (e.g. a trusted PC that was just revoked). Idempotent.
+  Future<void> endSessionFor(String credentialId);
+
+  /// Reason code of the last session setup failure (`camera_unavailable`),
+  /// null if none since the last session started.
+  String? get lastSessionError;
+
+  /// Emits a reason code whenever a session setup fails after authentication.
+  Stream<String> get sessionErrors;
 }
 
 abstract interface class ReceiverTransport implements Transport {

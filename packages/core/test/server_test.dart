@@ -164,4 +164,74 @@ void main() {
     await server.stop();
     await closed;
   });
+
+  test('signaling compression is off (no permessage-deflate zip bombs)',
+      () async {
+    expect(identical(signalingCompression, CompressionOptions.compressionOff),
+        isTrue);
+    final server = SignalingServer(onChannel: (ch) async {
+      await ch.receive().then((_) {}, onError: (Object _) {});
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port',
+        compression: CompressionOptions.compressionDefault);
+    expect(ws.extensions, isNot(contains('permessage-deflate')));
+    await ws.close();
+    await server.stop();
+  });
+
+  test('handshake receive timeout closes the unauthenticated socket',
+      () async {
+    final errors = <Object>[];
+    final server = SignalingServer(onChannel: (ch) async {
+      try {
+        await runServerHandshake(ch,
+            lookup: (_) => null,
+            guard: PinService(),
+            receiveTimeout: const Duration(milliseconds: 100));
+      } catch (e) {
+        errors.add(e);
+      }
+    });
+    final port = await server.start();
+    final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+    await _closedByServer(ws); // client sends nothing
+    expect(errors.single, isA<ProtocolException>());
+    expect((errors.single as ProtocolException).message, 'timeout');
+    await server.stop();
+  });
+
+  test('default handshake timeout constant is 15 s', () {
+    expect(handshakeReceiveTimeout, const Duration(seconds: 15));
+  });
+
+  test('sockets beyond the pre-handshake cap are refused', () async {
+    final release = Completer<void>();
+    final server = SignalingServer(
+        maxOpenSockets: 3,
+        onChannel: (ch) async {
+          await release.future;
+        });
+    final port = await server.start();
+    final held = <WebSocket>[];
+    for (var i = 0; i < 3; i++) {
+      held.add(await WebSocket.connect('ws://127.0.0.1:$port'));
+    }
+    await expectLater(
+        WebSocket.connect('ws://127.0.0.1:$port'), throwsA(anything));
+    // Freeing a slot lets a new client in again.
+    release.complete();
+    await _closedByServer(held.first);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final again = await WebSocket.connect('ws://127.0.0.1:$port');
+    await again.close();
+    for (final w in held) {
+      await w.close();
+    }
+    await server.stop();
+  });
+
+  test('default cap is 8', () {
+    expect(defaultMaxOpenSockets, 8);
+  });
 }

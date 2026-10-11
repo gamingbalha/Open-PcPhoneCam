@@ -31,6 +31,9 @@ class WebRtcSenderTransport implements SenderTransport {
   late final SignalingServer _server = SignalingServer(onChannel: _serve);
   final _state = StreamController<TransportState>.broadcast();
   final _settingsChanges = StreamController<StreamSettings>.broadcast();
+  final _sessionErrors = StreamController<String>.broadcast();
+  String? _lastSessionError;
+  bool _mediaUp = false;
   TransportState _current = TransportState.idle;
   StreamSettings _settings;
   CameraCapabilities _caps = CameraCapabilities({});
@@ -60,6 +63,10 @@ class WebRtcSenderTransport implements SenderTransport {
   StreamSettings get settings => _settings;
   @override
   Stream<StreamSettings> get settingsChanges => _settingsChanges.stream;
+  @override
+  String? get lastSessionError => _lastSessionError;
+  @override
+  Stream<String> get sessionErrors => _sessionErrors.stream;
 
   void _set(TransportState s) {
     _current = s;
@@ -94,6 +101,18 @@ class WebRtcSenderTransport implements SenderTransport {
     await stop();
     await _state.close();
     await _settingsChanges.close();
+    await _sessionErrors.close();
+  }
+
+  @override
+  Future<void> endSessionFor(String credentialId) async {
+    if (_credentialId != credentialId) return;
+    final ch = _channel;
+    try {
+      await ch?.close();
+    } catch (_) {}
+    await _teardown();
+    if (_current != TransportState.closed) _set(TransportState.idle);
   }
 
   /// The gate wraps the whole session (PIN handshake included): a second
@@ -102,6 +121,8 @@ class WebRtcSenderTransport implements SenderTransport {
         final ended = Completer<void>();
         _sessionEnded = ended;
         _channel = ch;
+        _lastSessionError = null;
+        Timer? watchdog;
         try {
           _set(TransportState.authenticating);
           final auth = await runServerHandshake(
@@ -115,22 +136,46 @@ class WebRtcSenderTransport implements SenderTransport {
           _credentialId = auth.credentialId;
           if (!identical(_channel, ch)) throw StateError('stopped');
           _set(TransportState.connecting);
-          await _negotiate(ch);
+          await _negotiate(ch, ended)
+              .timeout(sessionSetupTimeout, onTimeout: () {
+            throw TimeoutException('session setup');
+          });
           if (!identical(_channel, ch)) throw StateError('stopped');
           _set(TransportState.connected);
+          // Signaling is done; the media connection must come up in time or
+          // the session is torn down and the gate freed.
+          watchdog = Timer(sessionSetupTimeout, () {
+            if (!_mediaUp && identical(_sessionEnded, ended)) {
+              unawaited(_teardown().then((_) {
+                if (identical(_channel, ch) &&
+                    _current != TransportState.closed) {
+                  _set(TransportState.idle);
+                }
+              }, onError: (Object _) {}));
+            }
+          });
           // Signaling is done; free the socket but keep the gate busy until
           // the media session ends (_teardown completes `ended`).
           try {
             await ch.close();
           } catch (_) {}
           await ended.future;
-        } catch (_) {
+        } catch (e) {
+          final reason = sessionFailureReason(e);
+          if (reason != null && identical(_channel, ch)) {
+            _lastSessionError = reason;
+            if (!_sessionErrors.isClosed) _sessionErrors.add(reason);
+            try {
+              ch.send(AuthFail(reason));
+            } catch (_) {}
+          }
           try {
             await _teardown();
           } catch (_) {}
           // A late failure must not overwrite `closed` after stop()/dispose().
           if (identical(_channel, ch)) _set(TransportState.idle);
         } finally {
+          watchdog?.cancel();
           if (identical(_channel, ch)) _channel = null;
           if (identical(_sessionEnded, ended)) _sessionEnded = null;
           if (!ended.isCompleted) ended.complete();
@@ -140,13 +185,22 @@ class WebRtcSenderTransport implements SenderTransport {
         }
       });
 
-  Future<void> _negotiate(MessageChannel ch) async {
+  Future<void> _negotiate(MessageChannel ch, Completer<void> ended) async {
+    // The session may be torn down (setup timeout, revoke, stop) while we are
+    // awaiting; never leave resources behind in that case.
+    bool current() => identical(_sessionEnded, ended) && !ended.isCompleted;
     final key = _key!;
-    await _openMedia();
+    await _openMedia(current);
     final pc = await createPeerConnection({
       'sdpSemantics': 'unified-plan',
       'iceServers': <Map<String, Object?>>[],
     });
+    if (!current()) {
+      try {
+        await pc.close();
+      } catch (_) {}
+      throw StateError('session ended');
+    }
     _pc = pc;
 
     // Always negotiate both m-lines so audio can be toggled later without
@@ -179,11 +233,16 @@ class WebRtcSenderTransport implements SenderTransport {
       if (s == RTCDataChannelState.RTCDataChannelOpen) _sendState();
     };
     pc.onConnectionState = (s) {
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected &&
+          identical(_pc, pc)) {
+        _mediaUp = true;
+      }
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
           s == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
         // Ignore events from a peer connection that is no longer current.
         if (!identical(_pc, pc)) return;
+        _mediaUp = false;
         void idle() {
           if (_current != TransportState.closed) _set(TransportState.idle);
         }
@@ -221,8 +280,21 @@ class WebRtcSenderTransport implements SenderTransport {
     await done.future.timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
+  Future<MediaStream> _getUserMedia(Map<String, dynamic> constraints) async {
+    try {
+      return await withDeadline(
+          navigator.mediaDevices.getUserMedia(constraints),
+          getUserMediaTimeout,
+          () => CameraUnavailableException('getUserMedia timed out'));
+    } on CameraUnavailableException {
+      rethrow;
+    } catch (e) {
+      throw CameraUnavailableException('$e');
+    }
+  }
+
   Future<MediaStream> _captureVideo(StreamSettings s) {
-    return navigator.mediaDevices.getUserMedia({
+    return _getUserMedia({
       'audio': false,
       'video': {
         'facingMode': s.camera == CameraFacing.front ? 'user' : 'environment',
@@ -234,13 +306,24 @@ class WebRtcSenderTransport implements SenderTransport {
   }
 
   Future<MediaStream> _captureAudio() {
-    return navigator.mediaDevices
-        .getUserMedia({'audio': true, 'video': false});
+    return _getUserMedia({'audio': true, 'video': false});
   }
 
-  Future<void> _openMedia() async {
-    _media = await _captureVideo(_settings);
-    if (_settings.audioEnabled) _audioMedia = await _captureAudio();
+  Future<void> _openMedia(bool Function() current) async {
+    final video = await _captureVideo(_settings);
+    if (!current()) {
+      await _stopStream(video);
+      throw StateError('session ended');
+    }
+    _media = video;
+    if (_settings.audioEnabled) {
+      final audio = await _captureAudio();
+      if (!current()) {
+        await _stopStream(audio);
+        throw StateError('session ended');
+      }
+      _audioMedia = audio;
+    }
   }
 
   Future<void> _stopStream(MediaStream? m) async {
@@ -399,7 +482,7 @@ class WebRtcSenderTransport implements SenderTransport {
         case RememberRequest():
           if (_credentialId == pinCredentialId && _remember.tryConsume()) {
             final c = _control; // grant goes to the channel that asked
-            final g = await trusted.add('PC ${trusted.entries.length + 1}');
+            final g = await trusted.add(trusted.nextLabel());
             c?.send(RTCDataChannelMessage(
                 encodeMessage(TrustedGrant(g.id, g.secret))));
           }
@@ -432,6 +515,7 @@ class WebRtcSenderTransport implements SenderTransport {
     _audioSender = null;
     _key = null;
     _credentialId = null;
+    _mediaUp = false;
     _remember.reset();
     await _stopStream(media);
     await _stopStream(audio);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../crypto/srp.dart';
@@ -54,3 +55,45 @@ class RememberGate {
 
   void reset() => _used = false;
 }
+
+/// The phone could not open its camera (busy, missing, or it hung).
+class CameraUnavailableException implements Exception {
+  CameraUnavailableException([this.detail]);
+  final String? detail;
+  @override
+  String toString() =>
+      'CameraUnavailableException${detail == null ? '' : ': $detail'}';
+}
+
+/// Auth/session failure reason sent by the phone when media capture failed.
+const String cameraUnavailableReason = 'camera_unavailable';
+
+/// Upper bound for a single getUserMedia call.
+const Duration getUserMediaTimeout = Duration(seconds: 10);
+
+/// Phone side: from successful handshake until the session is `connected`
+/// (signaling finished and, afterwards, the media connection up).
+const Duration sessionSetupTimeout = Duration(seconds: 30);
+
+/// PC side: from signaling done until the media connection is `connected`.
+const Duration receiverConnectTimeout = Duration(seconds: 30);
+
+/// Awaits [f] for at most [limit]; on timeout throws [onTimeout]'s result.
+Future<T> withDeadline<T>(
+        Future<T> f, Duration limit, Object Function() onTimeout) =>
+    f.timeout(limit, onTimeout: () => throw onTimeout());
+
+/// The reason code to tell the peer for a session setup [error], or null when
+/// the peer should simply see the connection close.
+String? sessionFailureReason(Object error) =>
+    error is CameraUnavailableException ? cameraUnavailableReason : null;
+
+/// True when a pending connection attempt must be given up: it has not become
+/// `connected` within [limit] since [startedAt].
+bool setupDeadlineExpired({
+  required DateTime startedAt,
+  required DateTime now,
+  required bool connected,
+  Duration limit = sessionSetupTimeout,
+}) =>
+    !connected && now.difference(startedAt) >= limit;

@@ -3,10 +3,26 @@ import 'dart:io';
 
 import 'channel.dart';
 
+/// Compression is disabled on the signaling socket: with permessage-deflate
+/// dart:io buffers and inflates a whole message before our 64 KB cap can run,
+/// which would allow unauthenticated memory exhaustion (zip bomb).
+const CompressionOptions signalingCompression =
+    CompressionOptions.compressionOff;
+
+/// Default cap on simultaneously open (or upgrading) signaling sockets.
+/// Only one session may run at a time, so a handful of sockets is plenty;
+/// extra connections are refused/closed immediately.
+const int defaultMaxOpenSockets = 8;
+
 class SignalingServer {
-  SignalingServer({required this.onChannel});
+  SignalingServer({
+    required this.onChannel,
+    this.maxOpenSockets = defaultMaxOpenSockets,
+  });
 
   final FutureOr<void> Function(MessageChannel channel) onChannel;
+  final int maxOpenSockets;
+  int _upgrading = 0;
   HttpServer? _http;
   int? _port;
   Future<int>? _starting;
@@ -32,12 +48,23 @@ class SignalingServer {
         await req.response.close();
         return;
       }
+      if (_open.length + _upgrading >= maxOpenSockets) {
+        // Too many sockets that have not finished: refuse without upgrading.
+        req.response.statusCode = HttpStatus.serviceUnavailable;
+        unawaited(req.response.close().then<void>((_) {},
+            onError: (Object _) {}));
+        return;
+      }
       final WebSocket ws;
+      _upgrading++;
       try {
-        ws = await WebSocketTransformer.upgrade(req);
+        ws = await WebSocketTransformer.upgrade(req,
+            compression: signalingCompression);
       } catch (_) {
         // A failed upgrade must not take the server down.
         return;
+      } finally {
+        _upgrading--;
       }
       final channel = WebSocketMessageChannel(ws);
       _open.add(channel);
@@ -53,7 +80,10 @@ class SignalingServer {
         // failure (sync or async) escape and crash the server.
         final result = onChannel(channel);
         if (result is Future<void>) {
-          unawaited(result.then<void>((_) {}, onError: (Object _) => drop()));
+          // Whatever the outcome, the callback is done with the socket:
+          // never leave it dangling (e.g. after a handshake timeout).
+          unawaited(result.then<void>((_) => drop(),
+              onError: (Object _) => drop()));
         }
       } catch (_) {
         drop();

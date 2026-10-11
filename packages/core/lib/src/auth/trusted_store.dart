@@ -67,6 +67,19 @@ class TrustedStore {
 
   List<TrustedEntry> get entries => List.unmodifiable(_entries.values);
 
+  /// Next unused `PC N` label (max existing numeric suffix + 1).
+  String nextLabel() {
+    var max = 0;
+    final re = RegExp(r'^PC (\d+)$');
+    for (final e in _entries.values) {
+      final m = re.firstMatch(e.label);
+      if (m == null) continue;
+      final n = int.tryParse(m.group(1)!) ?? 0;
+      if (n > max) max = n;
+    }
+    return 'PC ${max + 1}';
+  }
+
   SrpVerifier? lookup(String id) => _entries[id]?.verifier;
 
   Future<({String id, String secret})> add(String label) async {

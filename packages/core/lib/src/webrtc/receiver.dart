@@ -11,6 +11,7 @@ import '../messages.dart';
 import '../models.dart';
 import '../signaling/channel.dart';
 import '../signaling/handshake.dart';
+import '../signaling/server.dart' show signalingCompression;
 import '../transport.dart';
 import 'policy.dart';
 
@@ -104,7 +105,8 @@ class WebRtcReceiverTransport implements ReceiverTransport {
           ? TransportState.reconnecting
           : TransportState.connecting);
       ws = await WebSocket.connect(
-              'ws://${_endpoint!.host}:${_endpoint!.port}')
+              'ws://${_endpoint!.host}:${_endpoint!.port}',
+              compression: signalingCompression)
           .timeout(const Duration(seconds: 5));
       if (_stale(gen)) {
         await ws.close();
@@ -115,6 +117,11 @@ class WebRtcReceiverTransport implements ReceiverTransport {
           credentialId: _credentialId!, secret: _secret!);
 
       final offer = await ch.receive();
+      if (offer is AuthFail) {
+        // e.g. camera_unavailable: the phone could not set the session up.
+        throw AuthException(offer.reason,
+            retryAfterSeconds: offer.retryAfterSeconds);
+      }
       if (offer is! Offer || !macEquals(offer.mac, offerMac(key, offer.sdp))) {
         throw _BadOfferException();
       }
@@ -172,6 +179,20 @@ class WebRtcReceiverTransport implements ReceiverTransport {
       final local = (await peer.getLocalDescription())!;
       ch.send(Answer(local.sdp!, answerMac(key, local.sdp!)));
       await ch.close();
+      // Neither side may hang forever waiting for the media connection.
+      final startedAt = DateTime.now();
+      unawaited(() async {
+        await Future<void>.delayed(receiverConnectTimeout);
+        if (!identical(_pc, peer) || _stale(gen)) return;
+        if (setupDeadlineExpired(
+            startedAt: startedAt,
+            now: DateTime.now(),
+            connected: _current == TransportState.connected,
+            limit: receiverConnectTimeout)) {
+          _lastFailure ??= 'unreachable';
+          await _onLost(gen);
+        }
+      }());
     } on AuthException catch (e) {
       await _discardAttempt(ws, pc);
       if (_stale(gen)) return;

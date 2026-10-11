@@ -16,6 +16,7 @@ class PinService implements AttemptGuard {
     DateTime Function()? now,
     this.maxAttempts = 5,
     this.lockout = const Duration(seconds: 60),
+    this.maxLockout = const Duration(hours: 1),
     this.digits = 6,
   })  : _random = random ?? Random.secure(),
         _now = now ?? DateTime.now {
@@ -25,12 +26,17 @@ class PinService implements AttemptGuard {
   final Random _random;
   final DateTime Function() _now;
   final int maxAttempts;
+
+  /// Base lockout; doubles for every consecutive lockout epoch without a
+  /// successful PIN login in between, capped at [maxLockout].
   final Duration lockout;
+  final Duration maxLockout;
   final int digits;
 
   late String _pin;
   late SrpVerifier _verifier;
   int _failures = 0;
+  int _epochs = 0; // consecutive lockouts since the last successful PIN login
   DateTime? _lockedUntil;
   final _changes = StreamController<void>.broadcast();
 
@@ -65,11 +71,23 @@ class PinService implements AttemptGuard {
   void recordFailure() {
     _failures++;
     if (_failures >= maxAttempts) {
-      _lockedUntil = _now().add(lockout);
+      _lockedUntil = _now().add(_durationForEpoch(_epochs));
+      _epochs++;
       rotate();
     }
   }
 
+  Duration _durationForEpoch(int epoch) {
+    var d = lockout;
+    for (var i = 0; i < epoch && d < maxLockout; i++) {
+      d *= 2;
+    }
+    return d > maxLockout ? maxLockout : d;
+  }
+
   @override
-  void recordSuccess() => _failures = 0;
+  void recordSuccess() {
+    _failures = 0;
+    _epochs = 0;
+  }
 }

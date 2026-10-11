@@ -57,4 +57,62 @@ void main() {
     await fut;
     expect(s.verifier.salt, isNot(before.salt));
   });
+
+  test('lockout escalates 60s, 120s, 240s and is capped', () {
+    var now = DateTime(2026, 1, 1);
+    final s = PinService(
+        now: () => now, maxAttempts: 1, maxLockout: const Duration(seconds: 200));
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 60);
+    now = now.add(const Duration(seconds: 61));
+    expect(s.isLockedOut, isFalse);
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 120);
+    now = now.add(const Duration(seconds: 121));
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 200); // 240 capped
+    now = now.add(const Duration(seconds: 201));
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 200);
+  });
+
+  test('default cap is one hour', () {
+    var now = DateTime(2026, 1, 1);
+    final s = PinService(now: () => now, maxAttempts: 1);
+    var last = 0;
+    for (var i = 0; i < 12; i++) {
+      s.recordFailure();
+      last = s.retryAfterSeconds!;
+      now = now.add(Duration(seconds: last + 1));
+    }
+    expect(last, 3600);
+  });
+
+  test('successful PIN login resets the escalation', () {
+    var now = DateTime(2026, 1, 1);
+    final s = PinService(now: () => now, maxAttempts: 1);
+    s.recordFailure();
+    now = now.add(const Duration(seconds: 61));
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 120);
+    now = now.add(const Duration(seconds: 121));
+    s.recordSuccess();
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 60);
+  });
+
+  test('failure counter semantics unchanged under escalation', () {
+    var now = DateTime(2026, 1, 1);
+    final s = PinService(now: () => now, maxAttempts: 3);
+    for (var i = 0; i < 3; i++) {
+      s.recordFailure();
+    }
+    expect(s.retryAfterSeconds, 60);
+    now = now.add(const Duration(seconds: 61));
+    s.recordFailure();
+    s.recordFailure();
+    expect(s.isLockedOut, isFalse); // counter restarted after the lockout
+    s.recordFailure();
+    expect(s.retryAfterSeconds, 120);
+  });
 }
