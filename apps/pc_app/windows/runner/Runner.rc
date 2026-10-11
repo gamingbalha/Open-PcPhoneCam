@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "dev.pcphonecam" "\0"
-            VALUE "FileDescription", "pc_app" "\0"
+            VALUE "FileDescription", "PCPhoneCam" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "pc_app" "\0"
+            VALUE "InternalName", "PCPhoneCam" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.pcphonecam. All rights reserved." "\0"
             VALUE "OriginalFilename", "pc_app.exe" "\0"
-            VALUE "ProductName", "pc_app" "\0"
+            VALUE "ProductName", "PCPhoneCam" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

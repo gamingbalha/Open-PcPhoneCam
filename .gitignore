@@ -5,5 +5,8 @@ build/
 *.iml
 .idea/
 local.properties
-pubspec.lock
+*.jks
+*.keystore
+key.properties
+**/android/key.properties
 .superpowers/
