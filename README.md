@@ -108,7 +108,7 @@ The APK of a final release (a tag without `-`) must be signed with your own rele
    - `ANDROID_KEYSTORE_PASSWORD`
    - `ANDROID_KEY_ALIAS` (`pcphonecam` in the example)
    - `ANDROID_KEY_PASSWORD`
-4. Push the tag. A final release fails with a clear error if `ANDROID_KEYSTORE_BASE64` is missing; pre-releases (tags containing `-`, e.g. `v1.0.0-rc1`) fall back to the debug key with a warning.
+4. Push the tag. A final release fails with a clear error naming any of the four secrets that is missing; pre-releases (tags containing `-`, e.g. `v1.0.0-rc1`) fall back to the debug key with a warning.
 
 For local release builds create `apps/phone_app/android/key.properties` (git-ignored) with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, or set the environment variables `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them Gradle prints a warning and signs with the debug key.
 
