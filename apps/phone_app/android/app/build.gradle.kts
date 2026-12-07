@@ -25,6 +25,10 @@ val releaseKeyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
 val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
 val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null &&
     releaseKeyAlias != null && releaseKeyPassword != null
+// Set by the release workflow for final tags: never fall back to the debug key.
+if (!hasReleaseSigning && System.getenv("ANDROID_REQUIRE_RELEASE_SIGNING") == "true") {
+    throw GradleException("Release signing is required but not fully configured (see README, section Releasing).")
+}
 
 android {
     namespace = "dev.pcphonecam.phone_app"

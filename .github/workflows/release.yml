@@ -77,8 +77,12 @@ jobs:
           # missing, so a final release must have all of them.
           missing=""
           for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            [ -n "${!v}" ] || missing="$missing $v"
+            [ -n "${!v//[[:space:]]/}" ] || missing="$missing $v"
           done
+          case "$GITHUB_REF_NAME" in
+            *-*) ;;
+            *) echo "ANDROID_REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV" ;;
+          esac
           if [ -z "$missing" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
