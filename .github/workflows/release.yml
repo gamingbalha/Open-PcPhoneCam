@@ -68,16 +68,25 @@ jobs:
           cache: true
       - name: Prepare release keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          # Gradle silently falls back to the debug key if any of the four is
+          # missing, so a final release must have all of them.
+          missing=""
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -z "$missing" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
             case "$GITHUB_REF_NAME" in
-              *-*) echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; this pre-release APK is signed with the debug key." ;;
+              *-*) echo "::warning::Missing secrets:$missing; this pre-release APK is signed with the debug key." ;;
               *)
-                echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing. A final release (tag without '-') must be signed with the release keystore. See README, section Releasing."
+                echo "::error::Missing secrets:$missing. A final release (tag without '-') must be signed with the release keystore. See README, section Releasing."
                 exit 1
                 ;;
             esac
