@@ -130,7 +130,11 @@ class MulticastDnsLookup implements MdnsLookup {
             reuseAddress: true, reusePort: false, ttl: ttl);
       },
     );
-    await client.start();
+    // Skip loopback and link-local-only adapters (disconnected Wi-Fi, Wi-Fi
+    // Direct): on Windows joining multicast there can block the UI thread for
+    // seconds or fail with WSAENOPROTOOPT, which aborts start() entirely.
+    await client.start(
+        interfacesFactory: (type) => NetworkInterface.list(type: type));
     _client = client;
     return client;
   }
