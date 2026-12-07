@@ -1,14 +1,16 @@
 # Hardware verification (v1)
 
-Phone: ______ (Android __)   PC: Windows __ / Linux __   Wi-Fi: ______
+Phone: ______ (Android __)   PC: Windows 11 (Ethernet) / Linux __   Wi-Fi: ______
+
+First pass 2026-12-07 (Windows). Fixed during the pass: PC app froze ~3 s every ~30 s and could not discover the phone (mDNS joined link-local/Wi-Fi Direct adapters).
 
 ## Connection and security
-- [ ] Phone app shows a 6-digit PIN; PC lists the phone within ~10 s
+- [x] Phone app shows a 6-digit PIN; PC lists the phone within ~10 s
 - [ ] Manual `host:port` works when discovery is blocked (use the address the phone shows while streaming)
-- [ ] Correct PIN → video + audio on PC
-- [ ] Wrong PIN → "Wrong PIN."; after 5 wrong → "Too many…", phone PIN changes
+- [x] Correct PIN → video + audio on PC
+- [ ] Wrong PIN → "Wrong PIN."; after 5 wrong → "Too many…", phone PIN changes  _(wrong PIN rejected ✓; 5-attempt lockout not yet tested)_
 - [ ] Lockout escalates: first lockout 60 s, next 120 s, then 240 s; a correct PIN afterwards resets it to 60 s
-- [ ] "Remember this PC" → next connect needs no PIN; revoke on phone → PIN asked again
+- [ ] "Remember this PC" → next connect needs no PIN; revoke on phone → PIN asked again  _(remember ✓; revoke not yet tested)_
 - [ ] Revoking a trusted PC while it is streaming ends its live stream immediately
 - [ ] Second PC refused with "already streaming" (busy) while the first is streaming
 - [ ] Wireshark/tcpdump on LAN: payload is not readable video; PIN never appears
@@ -19,7 +21,7 @@ Phone: ______ (Android __)   PC: Windows __ / Linux __   Wi-Fi: ______
 - [ ] 4K30     measured fps ___ latency ___ ms
 - [ ] 4K60     measured fps ___ latency ___ ms
 - [ ] Highest mode listed in the phone's dropdown: ______ (4K120? 8K24?)
-- [ ] Mode change from PC applies; unsupported mode is rejected with a message
+- [ ] Mode change from PC applies; unsupported mode is rejected with a message  _(change from PC ✓; rejection not yet tested)_
 - [ ] Front/back switch from phone and from PC
 - [ ] All four orientations display upright on the PC (portrait, landscape, reverse of each); note if the viewer also needs the phone physically rotated
 - [ ] Audio toggle on → off → on works
