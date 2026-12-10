@@ -16,7 +16,7 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - 6-digit PIN with SRP key exchange, lockout after failed attempts, and PIN rotation.
 - Media encrypted with DTLS-SRTP.
 - "Remember this PC": the PC reconnects without the PIN; the phone lists trusted PCs and can revoke them.
-- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, four orientations, audio on/off. Only modes that the phone's camera reports are offered.
+- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side, top pointing left) or the reverse of either; the PC turns the picture upright. Only modes that the phone's camera reports are offered.
 
 ## Not yet
 

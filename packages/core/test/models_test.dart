@@ -21,10 +21,11 @@ void main() {
   });
 
   test('quarterTurns per orientation', () {
-    expect(StreamOrientation.landscape.quarterTurns, 0);
-    expect(StreamOrientation.portrait.quarterTurns, 1);
-    expect(StreamOrientation.landscapeReverse.quarterTurns, 2);
-    expect(StreamOrientation.portraitReverse.quarterTurns, 3);
+    // Frames arrive upright for a phone held in portrait.
+    expect(StreamOrientation.portrait.quarterTurns, 0);
+    expect(StreamOrientation.landscape.quarterTurns, 3);
+    expect(StreamOrientation.portraitReverse.quarterTurns, 2);
+    expect(StreamOrientation.landscapeReverse.quarterTurns, 1);
   });
 
   test('CameraCapabilities.supports respects maxFps', () {
