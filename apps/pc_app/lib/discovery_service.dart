@@ -51,6 +51,12 @@ String? parseDeviceIdFromTxt(String txt) {
   return result;
 }
 
+/// Anyone on the LAN can advertise; never show a raw, unchecked name.
+String _displayName(String raw) {
+  final s = sanitizeDeviceName(raw);
+  return s.isEmpty ? 'Phone' : s;
+}
+
 /// Display name for a PTR instance name such as
 /// `My.Phone._pcphonecam._tcp.local`: the label before the service suffix.
 String instanceNameFromPtr(String domainName) {
@@ -197,7 +203,7 @@ class MulticastDnsLookup implements MdnsLookup {
         ResourceRecordQuery.addressIPv4(srv.target),
         timeout: t)) {
       return PhoneEndpoint(
-        name: instanceNameFromPtr(domainName),
+        name: _displayName(instanceNameFromPtr(domainName)),
         deviceId: deviceId,
         host: ip.address.address,
         port: srv.port,

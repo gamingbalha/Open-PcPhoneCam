@@ -15,9 +15,6 @@ import 'prefs_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // WebRTC rotates frames by the display rotation; locking it makes the
-  // stream's orientation depend only on the Orientation setting.
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   AndroidForegroundController.init();
   await [Permission.camera, Permission.microphone, Permission.notification]
       .request();
@@ -37,6 +34,12 @@ Future<void> main() async {
     pin: pin,
     trusted: trusted,
     loadCapabilities: caps.load,
+    // WebRTC tags frames with a rotation that follows the screen; the desktop
+    // renderer squeezes 90°-tagged frames into the unrotated size, losing
+    // half the resolution. Send the sensor image as is (upright for a phone
+    // on its side, top left); the Orientation setting rotates on the PC.
+    prepareVideoTrack: (id) => const MethodChannel('dev.pcphonecam/device')
+        .invokeMethod<void>('sendUnrotated', {'trackId': id}),
   );
   final controller = PhoneController(
     transport: transport,
@@ -45,7 +48,7 @@ Future<void> main() async {
     capabilities: caps,
     advertiser: NsdAdvertiser(),
     deviceId: deviceId,
-    deviceName: 'PCPhoneCam ${deviceId.substring(0, 4)}',
+    deviceName: await _deviceName(deviceId),
     foreground: AndroidForegroundController(),
     ensurePermissions: () async {
       final cam = await Permission.camera.request();
@@ -62,4 +65,17 @@ Future<void> main() async {
         useMaterial3: true),
     home: HomeScreen(controller: controller),
   ));
+}
+
+/// The phone's own name for discovery, falling back to a generic one.
+Future<String> _deviceName(String deviceId) async {
+  try {
+    final raw = await const MethodChannel('dev.pcphonecam/device')
+        .invokeMethod<String>('getDeviceName');
+    final name = sanitizeDeviceName(raw ?? '');
+    if (name.isNotEmpty) return name;
+  } on PlatformException {
+    // fall through
+  }
+  return 'PCPhoneCam ${deviceId.substring(0, 4)}';
 }

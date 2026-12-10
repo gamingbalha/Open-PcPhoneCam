@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -17,6 +19,12 @@ class CameraCapabilitiesPlugin(private val context: Context) :
         }
         try {
             val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            // The camera also lists photo sizes (e.g. 4080x3060) that cannot be
+            // encoded live; offer only what an H.264 encoder supports, at the
+            // frame rate it supports. No encoder info: keep the camera's list.
+            val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals("video/avc", true) } }
+                .mapNotNull { it.getCapabilitiesForType("video/avc").videoCapabilities }
             val out = HashMap<String, MutableList<Map<String, Int>>>()
             for (id in mgr.cameraIdList) {
                 try {
@@ -32,8 +40,11 @@ class CameraCapabilitiesPlugin(private val context: Context) :
                     for (size in map.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()) {
                         val minDuration =
                             map.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
-                        val fps =
+                        val cameraFps =
                             if (minDuration > 0) (1_000_000_000L / minDuration).toInt() else 30
+                        val fps = if (encoders.isEmpty()) cameraFps
+                        else minOf(cameraFps, maxEncoderFps(encoders, size.width, size.height))
+                        if (fps <= 0) continue
                         list.add(
                             mapOf("width" to size.width, "height" to size.height, "maxFps" to fps)
                         )
@@ -48,4 +59,13 @@ class CameraCapabilitiesPlugin(private val context: Context) :
             result.error("camera_error", e.message, null)
         }
     }
+
+    /** Highest frame rate any encoder supports at this size; 0 if none supports it. */
+    private fun maxEncoderFps(
+        encoders: List<MediaCodecInfo.VideoCapabilities>, w: Int, h: Int
+    ): Int = encoders.maxOfOrNull { vc ->
+        runCatching {
+            if (vc.isSizeSupported(w, h)) vc.getSupportedFrameRatesFor(w, h).upper.toInt() else 0
+        }.getOrDefault(0)
+    } ?: 0
 }
