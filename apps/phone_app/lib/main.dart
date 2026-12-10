@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 import 'package:pcphonecam_core/webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -14,6 +15,9 @@ import 'prefs_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // WebRTC rotates frames by the display rotation; locking it makes the
+  // stream's orientation depend only on the Orientation setting.
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   AndroidForegroundController.init();
   await [Permission.camera, Permission.microphone, Permission.notification]
       .request();
