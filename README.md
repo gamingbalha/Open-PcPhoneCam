@@ -15,8 +15,9 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - Automatic discovery via mDNS, or manual `host:port` entry.
 - 6-digit PIN with SRP key exchange, lockout after failed attempts, and PIN rotation.
 - Media encrypted with DTLS-SRTP.
-- "Remember this PC": the PC reconnects without the PIN; the phone lists trusted PCs and can revoke them.
-- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side, top pointing left) or the reverse of either; the PC turns the picture upright. Only modes that the phone's camera reports are offered.
+- "Remember this PC": the PC reconnects without the PIN; the phone lists trusted PCs by the PC's computer name and can revoke them.
+- The PC lists phones by the name set under Android Settings > About phone.
+- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side, top pointing left) or the reverse of either; the PC turns the picture upright. Only modes that both the phone's camera and its H.264 video encoder support are offered (photo-only sizes such as 12 MP are left out), at the frame rate both can manage.
 
 ## Not yet
 
@@ -65,7 +66,7 @@ GTK 3 must be installed.
 
 - The lockout is global, so anyone on the LAN can deliberately trigger it and keep legitimate users out of the PIN login (denial of service). Trusted PCs that were remembered earlier are not affected.
 - The phone accepts one session at a time. A host on the LAN can occupy that single slot briefly (until its handshake fails or times out after about 15 s) and make other PCs see "busy".
-- The phone's stable device id is published in the mDNS TXT record, so it is visible to everyone on the LAN and can be used to recognise the phone across networks.
+- The phone's stable device id and its name (Settings > About phone, which often contains the owner's name) are published via mDNS, so they are visible to everyone on the LAN and can be used to recognise the phone across networks. Names received over the network are stripped of control and text-direction characters before they are shown.
 - Unauthenticated sockets are capped (8 at once) and message size and compression are restricted, but the phone still answers any host on the LAN until you press Stop.
 
 ## Build from source

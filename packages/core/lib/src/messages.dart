@@ -113,9 +113,13 @@ class SettingsRejected extends Message {
 }
 
 class RememberRequest extends Message {
-  const RememberRequest();
+  /// [name] is the PC's own name, shown in the phone's trusted list.
+  const RememberRequest([this.name = '']);
+  final String name;
   @override
   String get type => 'remember_request';
+  @override
+  Map<String, Object?> body() => {'name': name};
 }
 
 class TrustedGrant extends Message {
@@ -169,7 +173,7 @@ Message decodeMessage(String s) {
               (j['capabilities']! as Map).cast<String, Object?>()),
         ),
       'settings_rejected' => SettingsRejected(j['reason']! as String),
-      'remember_request' => const RememberRequest(),
+      'remember_request' => RememberRequest(j['name'] as String? ?? ''),
       'trusted_grant' =>
         TrustedGrant(j['id']! as String, j['secret']! as String),
       'bye' => const Bye(),

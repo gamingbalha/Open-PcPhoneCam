@@ -7,6 +7,7 @@ import '../auth/pin_service.dart';
 import '../auth/trusted_store.dart';
 import '../bitrate.dart';
 import '../crypto/srp.dart';
+import '../discovery.dart';
 import '../messages.dart';
 import '../models.dart';
 import '../signaling/busy_gate.dart';
@@ -21,12 +22,17 @@ class WebRtcSenderTransport implements SenderTransport {
     required this.pin,
     required this.trusted,
     required this.loadCapabilities,
+    this.prepareVideoTrack,
     StreamSettings initial = StreamSettings.defaults,
   }) : _settings = initial;
 
   final PinService pin;
   final TrustedStore trusted;
   final Future<CameraCapabilities> Function() loadCapabilities;
+
+  /// Platform hook run on every new camera track (by track id) before it is
+  /// sent; Android uses it to send frames unrotated. Best effort.
+  final Future<void> Function(String trackId)? prepareVideoTrack;
 
   late final SignalingServer _server = SignalingServer(onChannel: _serve);
   final _state = StreamController<TransportState>.broadcast();
@@ -293,16 +299,32 @@ class WebRtcSenderTransport implements SenderTransport {
     }
   }
 
-  Future<MediaStream> _captureVideo(StreamSettings s) {
-    return _getUserMedia({
+  Future<MediaStream> _captureVideo(StreamSettings s) async {
+    final m = await _getUserMedia({
       'audio': false,
       'video': {
         'facingMode': s.camera == CameraFacing.front ? 'user' : 'environment',
-        'width': {'ideal': s.width},
-        'height': {'ideal': s.height},
-        'frameRate': {'ideal': s.fps},
+        // Plain numbers: flutter_webrtc's Android code ignores {'ideal': n}
+        // (it looks up "ideal" in the wrong map) and falls back to 720p30.
+        'width': s.width,
+        'height': s.height,
+        'frameRate': s.fps,
       },
     });
+    final hook = prepareVideoTrack;
+    if (hook != null) {
+      for (final t in m.getVideoTracks()) {
+        final id = t.id;
+        if (id == null) continue;
+        try {
+          await hook(id);
+        } catch (_) {
+          // Without it frames keep their rotation tag: still shown upright
+          // on the PC, at lower resolution.
+        }
+      }
+    }
+    return m;
   }
 
   Future<MediaStream> _captureAudio() {
@@ -479,10 +501,12 @@ class WebRtcSenderTransport implements SenderTransport {
             _control?.send(RTCDataChannelMessage(
                 encodeMessage(const SettingsRejected('apply_failed'))));
           }
-        case RememberRequest():
+        case RememberRequest(:final name):
           if (_credentialId == pinCredentialId && _remember.tryConsume()) {
             final c = _control; // grant goes to the channel that asked
-            final g = await trusted.add(trusted.nextLabel());
+            final label = sanitizeDeviceName(name);
+            final g =
+                await trusted.add(label.isEmpty ? trusted.nextLabel() : label);
             c?.send(RTCDataChannelMessage(
                 encodeMessage(TrustedGrant(g.id, g.secret))));
           }

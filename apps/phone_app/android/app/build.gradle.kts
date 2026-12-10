@@ -94,3 +94,10 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // org.webrtc.VideoFrame for the frame hook in MainActivity. flutter_webrtc
+    // ships this library at runtime but does not expose it to the app; keep
+    // the version in step with flutter_webrtc's android/build.gradle.
+    compileOnly("io.github.webrtc-sdk:android:150.7871.01")
+}

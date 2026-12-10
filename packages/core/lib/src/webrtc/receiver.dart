@@ -145,6 +145,12 @@ class WebRtcReceiverTransport implements ReceiverTransport {
         if (!identical(_pc, peer)) return;
         if (e.streams.isNotEmpty) _renderer.srcObject = e.streams.first;
       };
+      // The desktop renderer finds the stream by id, and it is only
+      // registered when onAddStream fires, which can come after both
+      // onTrack calls; attach again then or the picture stays black.
+      peer.onAddStream = (stream) {
+        if (identical(_pc, peer)) _renderer.srcObject = stream;
+      };
       peer.onDataChannel = (dc) {
         if (!identical(_pc, peer)) return;
         _control = dc;
@@ -153,7 +159,7 @@ class WebRtcReceiverTransport implements ReceiverTransport {
           if (s == RTCDataChannelState.RTCDataChannelOpen && _remember) {
             try {
               dc.send(RTCDataChannelMessage(
-                  encodeMessage(const RememberRequest())));
+                  encodeMessage(RememberRequest(Platform.localHostname))));
             } catch (_) {}
           }
         };
@@ -296,10 +302,28 @@ class WebRtcReceiverTransport implements ReceiverTransport {
   }
 
   @override
-  Widget buildVideoView({required int quarterTurns}) => RotatedBox(
-        quarterTurns: quarterTurns,
-        child: RTCVideoView(_renderer,
-            objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain),
+  Widget buildVideoView({required int quarterTurns}) =>
+      ValueListenableBuilder<RTCVideoValue>(
+        valueListenable: _renderer,
+        builder: (context, v, _) {
+          final id = _renderer.textureId;
+          if (id == null || v.width == 0 || v.height == 0) {
+            return const SizedBox.expand();
+          }
+          // The desktop renderer applies a frame's rotation tag but squeezes
+          // the result into the unrotated buffer size, so for 90°/270° the
+          // texture must be drawn with width and height swapped.
+          final sideways = v.rotation == 90 || v.rotation == 270;
+          return FittedBox(
+            child: RotatedBox(
+              quarterTurns: quarterTurns,
+              child: SizedBox(
+                  width: sideways ? v.height : v.width,
+                  height: sideways ? v.width : v.height,
+                  child: Texture(textureId: id)),
+            ),
+          );
+        },
       );
 
   Future<void> _closePeer() async {
@@ -310,7 +334,10 @@ class WebRtcReceiverTransport implements ReceiverTransport {
     try {
       await dc?.close();
     } catch (_) {}
-    if (_rendererReady) _renderer.srcObject = null;
+    // Deliberately not clearing srcObject: that resets the Dart-side frame
+    // size/rotation while the native renderer keeps its rotation, so after a
+    // reconnect the picture could be drawn with a stale shape. The next
+    // session's track replaces this one.
     try {
       await pc?.close();
     } catch (_) {}

@@ -8,14 +8,13 @@ enum StreamOrientation {
 
   /// Clockwise quarter turns the viewer applies so the picture is upright
   /// when the phone is mounted this way. The phone app is locked to
-  /// portrait, so Android's WebRTC capturer always sends frames upright for a
-  /// phone held in portrait. Landscape means the phone's top points left
-  /// (Android ROTATION_90).
+  /// landscape, so frames arrive upright for a phone on its side with its
+  /// top pointing left (Android ROTATION_90).
   int get quarterTurns => switch (this) {
-        StreamOrientation.portrait => 0,
-        StreamOrientation.landscape => 3,
-        StreamOrientation.portraitReverse => 2,
-        StreamOrientation.landscapeReverse => 1,
+        StreamOrientation.landscape => 0,
+        StreamOrientation.portrait => 1,
+        StreamOrientation.landscapeReverse => 2,
+        StreamOrientation.portraitReverse => 3,
       };
 }
 
