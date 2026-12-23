@@ -17,7 +17,7 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - Media encrypted with DTLS-SRTP.
 - "Remember this PC": the PC reconnects without the PIN; the phone lists trusted PCs by the PC's computer name and can revoke them.
 - The PC lists phones by the name set under Android Settings > About phone.
-- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side, top pointing left) or the reverse of either; the PC turns the picture upright. Only modes that both the phone's camera and its H.264 video encoder support are offered (photo-only sizes such as 12 MP are left out), at the frame rate both can manage.
+- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side with the right side up, which is where the buttons usually are) or the reverse of either; the PC turns the picture upright. The picture does not turn by itself when the phone's screen rotates. Only modes that both the phone's camera and its H.264 video encoder support are offered (photo-only sizes such as 12 MP are left out), at the frame rate both can manage.
 
 ## Not yet
 
@@ -86,7 +86,13 @@ cd apps/pc_app && flutter run -d windows    # or: -d linux
 
 # tests (run in each of packages/core, apps/phone_app, apps/pc_app)
 flutter test
+
+# test with a real camera and the native Android code, on an emulator
+# (removes the app and its data from the device afterwards)
+cd apps/phone_app && flutter test integration_test -d <device id>
 ```
+
+Unit tests cannot see the native Android side. Run the emulator test after changing capture code or updating `flutter_webrtc`: it checks that frames arrive unrotated and in the requested size, also after a camera change, a screen rotation and a restart.
 
 Release builds: `flutter build apk --release` (phone_app), `flutter build windows --release` or `flutter build linux --release` (pc_app). Pushing a `v*` tag runs `.github/workflows/release.yml` (see Releasing).
 

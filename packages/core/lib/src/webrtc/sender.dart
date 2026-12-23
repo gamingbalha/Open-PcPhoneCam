@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../auth/pin_service.dart';
@@ -318,13 +319,32 @@ class WebRtcSenderTransport implements SenderTransport {
         if (id == null) continue;
         try {
           await hook(id);
-        } catch (_) {
-          // Without it frames keep their rotation tag: still shown upright
-          // on the PC, at lower resolution.
+        } catch (e) {
+          // Keep streaming, but leave a trace: without the hook the picture
+          // turns whenever the phone's screen does.
+          debugPrint('prepareVideoTrack failed: $e');
         }
       }
     }
     return m;
+  }
+
+  /// Moves the running connection to a new capture with [s]. The old capture
+  /// has to end first: flutter_webrtc hands out an already open camera again
+  /// and ignores the new size.
+  Future<void> _switchVideo(RTCPeerConnection pc, StreamSettings s) async {
+    final old = _media;
+    _media = null;
+    await _stopStream(old);
+    final fresh = await _captureVideo(s);
+    try {
+      await _videoSender?.replaceTrack(fresh.getVideoTracks().first);
+      if (!identical(_pc, pc)) throw StateError('session ended');
+    } catch (_) {
+      await _stopStream(fresh);
+      rethrow;
+    }
+    _media = fresh;
   }
 
   Future<MediaStream> _captureAudio() {
@@ -407,28 +427,18 @@ class WebRtcSenderTransport implements SenderTransport {
       return;
     }
     final cur = _settings;
-    final videoChanged = s.width != cur.width ||
+    // No capture: a failed change could not reopen the camera, so try again.
+    final videoChanged = _media == null ||
+        s.width != cur.width ||
         s.height != cur.height ||
         s.fps != cur.fps ||
         s.camera != cur.camera;
     final audioChanged = s.audioEnabled != cur.audioEnabled;
 
-    MediaStream? freshVideo;
     MediaStream? freshAudio;
-    final oldVideo = _media;
     final oldAudio = _audioMedia;
-    MediaStreamTrack? oldVideoTrack;
-    var videoSwapped = false;
     try {
-      if (videoChanged) {
-        freshVideo = await _captureVideo(s);
-        final vs = _videoSender;
-        final tracks = freshVideo.getVideoTracks();
-        if (vs == null || tracks.isEmpty) throw StateError('no video sender');
-        oldVideoTrack = vs.track;
-        await vs.replaceTrack(tracks.first);
-        videoSwapped = true;
-      }
+      if (videoChanged) await _switchVideo(pc, s);
       if (audioChanged) {
         final audioSender = _audioSender;
         if (audioSender == null) throw StateError('no audio sender');
@@ -442,24 +452,19 @@ class WebRtcSenderTransport implements SenderTransport {
         }
       }
       if (!identical(_pc, pc)) throw StateError('session ended');
-    } catch (e) {
-      // Keep the old stream and settings; release whatever was captured.
-      if (videoSwapped) {
+    } catch (_) {
+      // Keep the old settings; reopen the camera with them.
+      await _stopStream(freshAudio);
+      if (videoChanged && identical(_pc, pc)) {
         try {
-          await _videoSender?.replaceTrack(oldVideoTrack);
+          await _switchVideo(pc, cur);
         } catch (_) {}
       }
-      await _stopStream(freshVideo);
-      await _stopStream(freshAudio);
       rethrow;
     }
 
     // Commit only now that capture + replaceTrack succeeded.
     _settings = s;
-    if (freshVideo != null) {
-      _media = freshVideo;
-      await _stopStream(oldVideo);
-    }
     if (audioChanged) {
       _audioMedia = freshAudio;
       await _stopStream(oldAudio);

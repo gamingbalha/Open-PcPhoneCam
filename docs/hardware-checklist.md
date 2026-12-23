@@ -2,7 +2,9 @@
 
 Phone: ______ (Android __)   PC: Windows 11 (Ethernet) / Linux __   Wi-Fi: ______
 
-Second pass 2026-12-10 (Windows): fixed swapped portrait/landscape, black or stretched picture after connect/reconnect, resolution setting ignored (always 720p), photo-only sizes (12 MP) offered and lagging. Device names shown on both sides ✓. Phone UI rotates freely without affecting the stream ✓.
+Third pass 2026-12-23 (Windows): the picture turned with the phone's screen, and a new resolution was ignored while streaming (label changed, picture did not). Both existed in the second pass although it was ticked as working: the native hook asked the wrong plugin instance and its error was hidden. Fixed and checked on an Android 16 emulator with a real picture in all four directions. Still to confirm on the phone.
+
+Second pass 2026-12-10 (Windows): fixed swapped portrait/landscape, black or stretched picture after connect/reconnect, resolution setting ignored (always 720p), photo-only sizes (12 MP) offered and lagging. Device names shown on both sides ✓. Phone UI rotates freely (it did still turn the picture, see third pass).
 
 First pass 2026-12-07 (Windows). Fixed during the pass: PC app froze ~3 s every ~30 s and could not discover the phone (mDNS joined link-local/Wi-Fi Direct adapters).
 
@@ -23,9 +25,9 @@ First pass 2026-12-07 (Windows). Fixed during the pass: PC app froze ~3 s every 
 - [ ] 4K30     measured fps ___ latency ___ ms
 - [ ] 4K60     measured fps ___ latency ___ ms
 - [ ] Highest mode listed in the phone's dropdown: ______ (4K120? 8K24?)
-- [ ] Mode change from PC applies; unsupported mode is rejected with a message  _(change from PC ✓, 1080p really captured since 2026-12-10; rejection not yet tested)_
-- [ ] Front/back switch from phone and from PC
-- [ ] All four orientations display upright on the PC (portrait, landscape, reverse of each); note if the viewer also needs the phone physically rotated  _(back camera: portrait, landscape, landscape reverse ✓, unstretched, also after reconnects; portrait reverse and front camera not yet tested)_
+- [ ] Mode change from PC applies; unsupported mode is rejected with a message  _(a change during a stream really reaches the camera since 2026-12-23, checked on an emulator, confirm on the phone; rejection not yet tested)_
+- [ ] Front/back switch from phone and from PC  _(front camera works ✓; switching from both sides not yet confirmed)_
+- [ ] All four orientations display upright on the PC (portrait, landscape, reverse of each); note if the viewer also needs the phone physically rotated  _(back camera: all four upright on an emulator since 2026-12-23; front camera: matches WebRTC's own rotation values there; confirm both on the phone)_
 - [ ] Audio toggle on → off → on works
 - [ ] Settings change from PC while another is in flight does not leak the camera (Camera in use indicator goes off after stop)
 

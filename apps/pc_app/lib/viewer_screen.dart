@@ -40,7 +40,7 @@ class ViewerScreen extends StatelessWidget {
         final eff = t.effectiveSettings;
         final caps = t.capabilities;
         // The receiver's video view applies the rotation itself.
-        final turns = eff?.orientation.quarterTurns ?? 0;
+        final turns = eff?.quarterTurns ?? 0;
         final failed = controller.connection == TransportState.failed;
         final ended = failed ||
             controller.connection == TransportState.closed ||

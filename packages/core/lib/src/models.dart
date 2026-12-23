@@ -1,21 +1,12 @@
 enum CameraFacing { front, back }
 
+/// How the phone is mounted. Landscape means on its side with the right side
+/// (where the buttons usually are) up; portrait means upright.
 enum StreamOrientation {
   landscape,
   portrait,
   landscapeReverse,
-  portraitReverse;
-
-  /// Clockwise quarter turns the viewer applies so the picture is upright
-  /// when the phone is mounted this way. The phone app is locked to
-  /// landscape, so frames arrive upright for a phone on its side with its
-  /// top pointing left (Android ROTATION_90).
-  int get quarterTurns => switch (this) {
-        StreamOrientation.landscape => 0,
-        StreamOrientation.portrait => 1,
-        StreamOrientation.landscapeReverse => 2,
-        StreamOrientation.portraitReverse => 3,
-      };
+  portraitReverse,
 }
 
 class CameraMode {
@@ -70,6 +61,22 @@ class StreamSettings {
   final CameraFacing camera;
   final StreamOrientation orientation;
   final bool audioEnabled;
+
+  /// Clockwise quarter turns the viewer applies to the phone's unrotated
+  /// sensor image so the picture is upright. The front camera looks the other
+  /// way, so it turns the other way.
+  /// shortcut: assumes sensors mounted at 90° (back) and 270° (front), as on
+  /// most phones; send the phone's real SENSOR_ORIENTATION if one shows every
+  /// orientation upside down.
+  int get quarterTurns {
+    final back = switch (orientation) {
+      StreamOrientation.landscape => 0,
+      StreamOrientation.portrait => 1,
+      StreamOrientation.landscapeReverse => 2,
+      StreamOrientation.portraitReverse => 3,
+    };
+    return camera == CameraFacing.front ? (4 - back) % 4 : back;
+  }
 
   StreamSettings copyWith({
     int? width,

@@ -20,12 +20,24 @@ void main() {
     expect(s.width, StreamSettings.defaults.width);
   });
 
-  test('quarterTurns per orientation', () {
-    // Frames arrive upright for a phone on its side, top pointing left.
-    expect(StreamOrientation.landscape.quarterTurns, 0);
-    expect(StreamOrientation.portrait.quarterTurns, 1);
-    expect(StreamOrientation.landscapeReverse.quarterTurns, 2);
-    expect(StreamOrientation.portraitReverse.quarterTurns, 3);
+  test('quarterTurns make the sensor image upright however it is mounted', () {
+    // Android's own formula (CaptureRequest.JPEG_ORIENTATION): sensor angle
+    // plus device angle, minus for the front camera. A device angle of 270
+    // means the right side of the phone, with the buttons, is up.
+    const deviceAngle = {
+      StreamOrientation.portrait: 0,
+      StreamOrientation.landscape: 270,
+      StreamOrientation.portraitReverse: 180,
+      StreamOrientation.landscapeReverse: 90,
+    };
+    for (final MapEntry(key: o, value: angle) in deviceAngle.entries) {
+      int degrees(CameraFacing c) =>
+          StreamSettings.defaults.copyWith(camera: c, orientation: o)
+              .quarterTurns *
+          90;
+      expect(degrees(CameraFacing.back), (90 + angle) % 360, reason: '$o');
+      expect(degrees(CameraFacing.front), (270 - angle) % 360, reason: '$o');
+    }
   });
 
   test('CameraCapabilities.supports respects maxFps', () {

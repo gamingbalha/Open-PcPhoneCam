@@ -24,9 +24,12 @@ class MainActivity : FlutterActivity() {
                     )
                     "sendUnrotated" -> {
                         val id = call.argument<String>("trackId")
-                        val track = id?.let {
-                            FlutterWebRTCPlugin.sharedSingleton?.getLocalTrack(it)
-                        } as? LocalVideoTrack
+                        // Not FlutterWebRTCPlugin.sharedSingleton: that is the instance
+                        // created last, and the foreground service starts an engine of
+                        // its own with its own plugins, which do not know this track.
+                        val webrtc = flutterEngine.plugins
+                            .get(FlutterWebRTCPlugin::class.java) as? FlutterWebRTCPlugin
+                        val track = id?.let { webrtc?.getLocalTrack(it) } as? LocalVideoTrack
                         if (track == null) {
                             result.error("no_track", "video track $id not found", null)
                         } else {
