@@ -62,6 +62,42 @@ void main() {
     expect(caps.supports(CameraFacing.back, 1920, 1080, 60), isTrue);
   });
 
+  test('fromPlatform offers only what a PC can decode live', () {
+    final caps = CameraCapabilities.fromPlatform({
+      'back': [
+        {'width': 4080, 'height': 3060, 'maxFps': 30},
+        {'width': 3840, 'height': 2160, 'maxFps': 60},
+        {'width': 1920, 'height': 1080, 'maxFps': 60},
+        {'width': 640, 'height': 480, 'maxFps': 15},
+      ],
+    });
+    expect(caps.modesFor(CameraFacing.back), const [
+      CameraMode(3840, 2160, 30),
+      CameraMode(1920, 1080, 60),
+      CameraMode(640, 480, 15),
+    ]);
+  });
+
+  test('closestMode keeps the size, else the shape', () {
+    final caps = CameraCapabilities({
+      CameraFacing.front: const [
+        CameraMode(3264, 2448, 30),
+        CameraMode(2560, 1440, 30),
+        CameraMode(1920, 1080, 30),
+        CameraMode(1600, 1200, 30),
+      ],
+    });
+    (int, int) closest(int w, int h) {
+      final m = caps.closestMode(CameraFacing.front, w, h);
+      return (m.width, m.height);
+    }
+
+    expect(closest(1920, 1080), (1920, 1080));
+    expect(closest(3840, 2160), (2560, 1440)); // not the 4:3 mode of equal size
+    expect(closest(1280, 960), (1600, 1200));
+    expect(closest(720, 480), (1600, 1200)); // no such shape: closest size
+  });
+
   test('CameraCapabilities JSON round trip', () {
     final caps = CameraCapabilities({
       CameraFacing.front: [const CameraMode(1280, 720, 30)],

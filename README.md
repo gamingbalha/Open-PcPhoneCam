@@ -17,7 +17,7 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - Media encrypted with DTLS-SRTP.
 - "Remember this PC": the PC reconnects without the PIN; the phone lists trusted PCs by the PC's computer name and can revoke them.
 - The PC lists phones by the name set under Android Settings > About phone.
-- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side with the right side up, which is where the buttons usually are) or the reverse of either; the PC turns the picture upright. The picture does not turn by itself when the phone's screen rotates. Only modes that both the phone's camera and its H.264 video encoder support are offered (photo-only sizes such as 12 MP are left out), at the frame rate both can manage.
+- Settings controllable from the phone and from the PC: resolution, frame rate, front/back camera, orientation, audio on/off. Set Orientation to how the phone is mounted: Portrait (upright), Landscape (on its side with the right side up, which is where the buttons usually are) or the reverse of either; the PC turns the picture upright. The picture does not turn by itself when the phone's screen rotates. Only modes that the phone's camera and its H.264 video encoder support are offered, up to the pixel rate of 4K at 30 fps: a PC decodes the video on a single CPU core, and anything beyond that (4K60, 12 MP photo sizes) piles up as seconds of delay. If the picture lags in 4K on a slower PC, choose 1080p. Switching the camera keeps the resolution, or takes the closest one with the same shape.
 
 ## Not yet
 
@@ -25,7 +25,7 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 - A virtual camera. The PC app currently shows a viewer window; you can capture that window in OBS, but PCPhoneCam does not yet appear as a webcam device in OBS, Zoom, etc.
 - iOS.
 - Camera controls such as zoom, focus, flash and ISO.
-- A high-performance transport for very high resolutions / frame rates (4K120, 8K). Maximum quality depends on what Android's Camera2 exposes and what WebRTC delivers.
+- A high-performance transport for very high resolutions / frame rates (4K60, 4K120, 8K). This needs video decoding on the PC's graphics card. Maximum quality also depends on what Android's Camera2 exposes and what WebRTC delivers.
 - Secure storage of the "remember this PC" token (see Security notes).
 - Fullscreen toggle in the PC viewer.
 - An automatic "quality was reduced" hint when the phone lowers the stream quality.

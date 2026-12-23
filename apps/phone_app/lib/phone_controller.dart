@@ -124,15 +124,7 @@ class PhoneController extends ChangeNotifier {
       if (other.isEmpty) return;
       camera = other.first;
     }
-    final target = s.width * s.height;
-    final modes = caps.modesFor(camera);
-    var best = modes.first;
-    for (final m in modes) {
-      if ((m.width * m.height - target).abs() <
-          (best.width * best.height - target).abs()) {
-        best = m;
-      }
-    }
+    final best = caps.closestMode(camera, s.width, s.height);
     final fps = s.fps < best.maxFps ? s.fps : best.maxFps;
     await transport.applySettings(s.copyWith(
         camera: camera,

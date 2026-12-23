@@ -13,8 +13,8 @@ void main() {
       expect(call.method, 'getCapabilities');
       return {
         'back': [
-          {'width': 3840, 'height': 2160, 'maxFps': 30},
-          {'width': 3840, 'height': 2160, 'maxFps': 60},
+          {'width': 2560, 'height': 1440, 'maxFps': 30},
+          {'width': 2560, 'height': 1440, 'maxFps': 60},
         ],
         'front': [
           {'width': 1920, 'height': 1080, 'maxFps': 30},
@@ -22,8 +22,8 @@ void main() {
       };
     });
     final caps = await PlatformCameraCapabilitiesSource().load();
-    expect(caps.supports(CameraFacing.back, 3840, 2160, 60), isTrue);
+    expect(caps.supports(CameraFacing.back, 2560, 1440, 60), isTrue);
     expect(caps.supports(CameraFacing.front, 1920, 1080, 30), isTrue);
-    expect(caps.supports(CameraFacing.front, 3840, 2160, 30), isFalse);
+    expect(caps.supports(CameraFacing.front, 2560, 1440, 30), isFalse);
   });
 }

@@ -87,6 +87,28 @@ void main() {
         changed!.fps), isTrue);
   });
 
+  testWidgets('switching camera keeps the resolution', (tester) async {
+    StreamSettings? changed;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SettingsPanel(
+          settings: StreamSettings.defaults,
+          caps: CameraCapabilities({
+            for (final f in CameraFacing.values)
+              f: const [CameraMode(3840, 2160, 30), CameraMode(1920, 1080, 60)],
+          }),
+          onChanged: (s) => changed = s,
+        ),
+      ),
+    ));
+    await tester.tap(find.byKey(const Key('camera')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('front').last);
+    await tester.pumpAndSettle();
+    expect(changed,
+        StreamSettings.defaults.copyWith(camera: CameraFacing.front));
+  });
+
   testWidgets('does not throw when current resolution is unsupported',
       (tester) async {
     await tester.pumpWidget(host(

@@ -58,13 +58,14 @@ class SettingsPanel extends StatelessWidget {
           ],
           onChanged: (f) {
             if (f == null) return;
-            final first = caps.modesFor(f).first;
+            final mode =
+                caps.closestMode(f, settings.width, settings.height);
             onChanged(settings.copyWith(
               camera: f,
-              width: first.width,
-              height: first.height,
-              fps: _nearest(_fpsOptionsFor(first.maxFps),
-                  settings.fps.clamp(1, first.maxFps)),
+              width: mode.width,
+              height: mode.height,
+              fps: _nearest(_fpsOptionsFor(mode.maxFps),
+                  settings.fps.clamp(1, mode.maxFps)),
             ));
           },
         ),

@@ -6,6 +6,7 @@ import 'package:pc_app/connect_screen.dart';
 import 'package:pc_app/discovery_service.dart';
 import 'package:pc_app/pc_controller.dart';
 import 'package:pc_app/remembered_phones.dart';
+import 'package:pc_app/settings_panel.dart';
 import 'package:pc_app/viewer_screen.dart';
 import 'package:pcphonecam_core/pcphonecam_core.dart';
 import 'package:pcphonecam_core/testing.dart';
@@ -39,6 +40,28 @@ void main() {
       // exhaustive: must not throw for any enum value
       viewerStatusText(s, 'e');
     }
+  });
+
+  testWidgets('switching camera keeps the resolution', (tester) async {
+    StreamSettings? changed;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SettingsPanel(
+          settings: StreamSettings.defaults,
+          caps: CameraCapabilities({
+            for (final f in CameraFacing.values)
+              f: const [CameraMode(3840, 2160, 30), CameraMode(1920, 1080, 60)],
+          }),
+          onChanged: (s) => changed = s,
+        ),
+      ),
+    ));
+    await tester.tap(find.byKey(const Key('camera')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('front').last);
+    await tester.pumpAndSettle();
+    expect(changed,
+        StreamSettings.defaults.copyWith(camera: CameraFacing.front));
   });
 
   group('ConnectScreen', () {
