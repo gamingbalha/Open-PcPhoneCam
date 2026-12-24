@@ -55,6 +55,7 @@ class WebRtcSenderTransport implements SenderTransport {
   MediaStream? _audioMedia; // microphone capture, null while audio is off
   RTCRtpSender? _videoSender;
   RTCRtpSender? _audioSender;
+  Timer? _fullRate; // running while pictures (re)start, see _applyEncoding
   final _remember = RememberGate();
   Future<void> _tail = Future<void>.value();
   RTCDataChannel? _control;
@@ -220,9 +221,12 @@ class WebRtcSenderTransport implements SenderTransport {
         init: RTCRtpTransceiverInit(
             direction: TransceiverDirection.SendOnly, streams: [stream]));
     _videoSender = vt.sender;
+    await _applyEncoding(_settings);
     final audioTracks = _audioMedia?.getAudioTracks() ?? <MediaStreamTrack>[];
-    final audioInit = RTCRtpTransceiverInit(
-        direction: TransceiverDirection.SendOnly, streams: [stream]);
+    // Deliberately in no stream: WebRTC keeps tracks of the same stream in
+    // sync by holding the picture back until the slower sound is there.
+    final audioInit =
+        RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly);
     // With audio off the m-line still exists (kind only, no track).
     final at = audioTracks.isEmpty
         ? await pc.addTransceiver(
@@ -243,6 +247,7 @@ class WebRtcSenderTransport implements SenderTransport {
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected &&
           identical(_pc, pc)) {
         _mediaUp = true;
+        unawaited(_serial(() => _applyEncoding(_settings)));
       }
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
@@ -269,7 +274,6 @@ class WebRtcSenderTransport implements SenderTransport {
       throw ProtocolException('bad answer');
     }
     await pc.setRemoteDescription(RTCSessionDescription(reply.sdp, 'answer'));
-    await _applyEncoding();
   }
 
   Future<void> _waitIceComplete(RTCPeerConnection pc) async {
@@ -338,6 +342,7 @@ class WebRtcSenderTransport implements SenderTransport {
     await _stopStream(old);
     final fresh = await _captureVideo(s);
     try {
+      await _applyEncoding(s);
       await _videoSender?.replaceTrack(fresh.getVideoTracks().first);
       if (!identical(_pc, pc)) throw StateError('session ended');
     } catch (_) {
@@ -380,18 +385,33 @@ class WebRtcSenderTransport implements SenderTransport {
     } catch (_) {}
   }
 
-  /// Best effort: a failed bitrate/frame-rate cap must never abort
-  /// negotiation or a settings change.
-  Future<void> _applyEncoding() async {
+  /// Runs before pictures start or restart. Best effort: a failed
+  /// bitrate/frame-rate limit must never abort a session or a settings change.
+  ///
+  /// Without pictures WebRTC's bandwidth estimate is only that of the sound
+  /// (300 kbit/s in a new session). It would shrink the first pictures to
+  /// match, and growing back takes half a minute. So begin at the full rate
+  /// and size; after a few seconds WebRTC may go lower, down to a quarter of
+  /// the rate, if the network is slow.
+  Future<void> _applyEncoding(StreamSettings s, {bool full = true}) async {
+    _fullRate?.cancel();
+    final sender = _videoSender;
+    if (sender == null) return;
+    if (full) {
+      _fullRate = Timer(const Duration(seconds: 3),
+          () => unawaited(_applyEncoding(s, full: false)));
+    }
     try {
-      final sender = _videoSender;
-      if (sender == null) return;
+      final target = targetBitrateBps(s);
       final p = sender.parameters;
-      p.degradationPreference = RTCDegradationPreference.MAINTAIN_FRAMERATE;
+      p.degradationPreference = full
+          ? RTCDegradationPreference.MAINTAIN_FRAMERATE_AND_RESOLUTION
+          : RTCDegradationPreference.MAINTAIN_FRAMERATE;
       final encodings = p.encodings ?? [RTCRtpEncoding()];
       for (final e in encodings) {
-        e.maxBitrate = targetBitrateBps(_settings);
-        e.maxFramerate = _settings.fps;
+        e.maxBitrate = target;
+        e.minBitrate = full ? target : target ~/ 4;
+        e.maxFramerate = s.fps;
       }
       p.encodings = encodings;
       await sender.setParameters(p);
@@ -469,7 +489,6 @@ class WebRtcSenderTransport implements SenderTransport {
       _audioMedia = freshAudio;
       await _stopStream(oldAudio);
     }
-    await _applyEncoding();
     if (!_settingsChanges.isClosed) _settingsChanges.add(_settings);
     _sendState();
   }
@@ -542,6 +561,7 @@ class WebRtcSenderTransport implements SenderTransport {
     _audioMedia = null;
     _videoSender = null;
     _audioSender = null;
+    _fullRate?.cancel();
     _key = null;
     _credentialId = null;
     _mediaUp = false;

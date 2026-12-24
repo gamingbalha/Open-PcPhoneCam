@@ -16,7 +16,7 @@ import 'package:phone_app/main.dart' as app;
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('frames arrive unrotated and in the requested shape',
+  testWidgets('frames arrive unrotated and in the requested size',
       (tester) async {
     await app.main();
     await tester.pumpAndSettle();
@@ -32,11 +32,13 @@ void main() {
         .valueListenable
         .value;
 
-    Future<void> expectFrames(String what, double aspect) async {
+    // Exact size: when WebRTC takes the network for slow it sends a smaller
+    // picture, and needs longer than this deadline to grow it again.
+    Future<void> expectFrames(String what, int width, int height) async {
       final deadline = DateTime.now().add(const Duration(seconds: 15));
       bool ok() =>
-          video().height > 0 &&
-          (video().width / video().height - aspect).abs() < 0.03 &&
+          video().width == width &&
+          video().height == height &&
           video().rotation == 0;
       while (!ok() && DateTime.now().isBefore(deadline)) {
         await tester.pump(const Duration(milliseconds: 200));
@@ -45,7 +47,7 @@ void main() {
       debugPrint('STREAMTEST $what: ${v.width}x${v.height} rot=${v.rotation}');
       expect(ok(), isTrue,
           reason: '$what: got ${v.width}x${v.height} rotation ${v.rotation}, '
-              'wanted aspect ${aspect.toStringAsFixed(2)} rotation 0');
+              'wanted ${width}x$height rotation 0');
     }
 
     Future<void> startAndConnect() async {
@@ -62,13 +64,13 @@ void main() {
 
     await startAndConnect();
     final first = phone.settings;
-    await expectFrames('start', first.width / first.height);
+    await expectFrames('start', first.width, first.height);
 
     // Turning the screen must not turn the picture.
     for (final o in DeviceOrientation.values) {
       await SystemChrome.setPreferredOrientations([o]);
       await tester.pump(const Duration(seconds: 2));
-      await expectFrames('screen ${o.name}', first.width / first.height);
+      await expectFrames('screen ${o.name}', first.width, first.height);
     }
 
     // A new size on the camera that is already open, then the other camera.
@@ -83,7 +85,8 @@ void main() {
             width: m.width,
             height: m.height,
             fps: m.maxFps < 30 ? m.maxFps : 30));
-        await expectFrames('${facing.name} ${m.width}x${m.height}', aspect);
+        await expectFrames(
+            '${facing.name} ${m.width}x${m.height}', m.width, m.height);
       }
     }
 
@@ -97,6 +100,6 @@ void main() {
         fps: first.fps));
     await phone.stopStreaming();
     await startAndConnect();
-    await expectFrames('restart', first.width / first.height);
+    await expectFrames('restart', first.width, first.height);
   });
 }

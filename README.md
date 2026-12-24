@@ -11,7 +11,8 @@ PCPhoneCam turns an Android phone into a webcam for your PC. A phone app streams
 
 ## What works in v1
 
-- Video and audio from an Android phone to a Windows or Linux PC over Wi-Fi / LAN (WebRTC).
+- Video and audio from an Android phone to a Windows or Linux PC over Wi-Fi / LAN (WebRTC). The picture is shown as soon as it arrives and does not wait for the sound, so the sound can lag slightly behind it (roughly 0.2 s over a wireless network).
+- Every start and every camera switch begins at the full quality of the chosen resolution. If the network is too slow for that, the phone lowers the data rate and then the picture size by itself after a few seconds.
 - Automatic discovery via mDNS, or manual `host:port` entry.
 - 6-digit PIN with SRP key exchange, lockout after failed attempts, and PIN rotation.
 - Media encrypted with DTLS-SRTP.
